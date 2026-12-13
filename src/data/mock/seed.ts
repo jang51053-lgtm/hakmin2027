@@ -28,7 +28,7 @@ export const MOCK_STUDENT_PASSWORD = 'hakmin1'
 export const MOCK_TEACHER = { email: 'teacher@hakmin.test', password: 'teacher1', name: '담임 선생님' }
 export const DEFAULT_PIN = '0000'
 
-export const DB_VERSION = 3
+export const DB_VERSION = 4
 
 /** 가짜 데이터 저장소 전체 모양. localStorage에 통째로 저장한다. */
 export interface MockDb {
@@ -265,7 +265,7 @@ const seedLaws = (): Law[] => [
       { id: 'bk1', title: '제1조 (자유입출금 이자)', text: '자유입출금 계좌에는 매주 최저 잔액의 {interest.free}를 이자로 준다.' },
       { id: 'bk2', title: '제2조 (정기예금 이자)', text: '정기예금은 2주 만기에 {interest.term2w}, 4주 만기에 {interest.term4w}를 이자로 준다. 중도 해지하면 이자가 없다.' },
       { id: 'bk3', title: '제3조 (수수료)', text: '주식을 팔 때 판 금액의 {fee.stockSell}를 수수료로 국고에 낸다.' },
-      { id: 'bk4', title: '제4조 (체납)', text: '계좌가 마이너스인 사람은 들어오는 돈의 {arrears.repay}를 먼저 갚는다.' },
+      { id: 'bk4', title: '제4조 (체납)', text: '계좌가 마이너스인 사람은 들어오는 돈으로 빚을 먼저 모두 갚는다. 체납 중에는 주식·상점·로또를 쓸 수 없고, 보유 주식·사용권·정기예금은 자동으로 정리한다.' },
     ],
     revisions: rev('교사 템플릿'),
   },

@@ -27,7 +27,6 @@ export const POLICY_DEFS = {
   'interest.free': { label: '자유입출금 이자 (주)', unit: '%', default: 1, min: 0, max: 100 },
   'interest.term2w': { label: '정기예금 2주 이자', unit: '%', default: 3, min: 0, max: 100 },
   'interest.term4w': { label: '정기예금 4주 이자', unit: '%', default: 7, min: 0, max: 100 },
-  'arrears.repay': { label: '체납 상환 비율 (수입 대비)', unit: '%', default: 50, min: 0, max: 100 },
   'vote.passRate': { label: '법률 가결 기준 (출석 대비)', unit: '%', default: 60, min: 1, max: 100 },
   'bill.partyMembers': { label: '당원 공동발의 인원', unit: '명', default: 2, min: 1, max: 30 },
   'bill.independents': { label: '무소속 공동발의 인원', unit: '명', default: 3, min: 1, max: 30 },
