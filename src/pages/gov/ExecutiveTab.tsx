@@ -4,6 +4,7 @@ import { DataView } from '../../components/DataView'
 import { LedgerList } from '../../components/Ledger'
 import { ErrorText, Label, Modal, Pill, Toast } from '../../components/ui'
 import { repo } from '../../data'
+import { EXTRA_TAX_KEYS, POLICY_DEFS, formatPolicy } from '../../data/policies'
 import type { Complaint, ExecutiveOrder, Law } from '../../data/types'
 import { shortDate, won } from '../../lib/format'
 import { useAction } from '../../lib/useAction'
@@ -22,8 +23,41 @@ export function ExecutiveTab({ onChange }: { onChange?: () => void }) {
       <ReportsPanel />
       <DutyPanel />
       <TreasuryPanel />
+      <ExtraTaxPanel />
       <BudgetPanel />
     </>
+  )
+}
+
+function ExtraTaxPanel() {
+  const { state } = useData(() => repo.getExtraTaxes())
+  if (state.status !== 'ok' || !state.data) return null
+  const { rates, runs, monthlyDay, month } = state.data
+
+  return (
+    <GovCard title="추가 세금">
+      <dl className="grid gap-2 sm:grid-cols-2">
+        {EXTRA_TAX_KEYS.map((key) => (
+          <div key={key} className="flex items-center justify-between gap-2 rounded-lg bg-gov-light px-3 py-2 text-sm">
+            <dt>{POLICY_DEFS[key].label}</dt>
+            <dd className="font-bold">{rates[key] > 0 ? formatPolicy(key, rates[key]) : '미징수'}</dd>
+          </div>
+        ))}
+      </dl>
+      {(rates['tax.holdings'] > 0 || rates['tax.flat'] > 0) && (
+        <p className="mt-3 text-sm text-gray-700">보유세와 정액세는 매월 {monthlyDay}일에 자동으로 걷어요.</p>
+      )}
+      {runs.length > 0 && (
+        <ul className="mt-3 space-y-1 text-sm text-gray-700" aria-label="이번 달 징수 내역">
+          {runs.map((run) => (
+            <li key={run.key}>
+              {Number(month.slice(5))}월 {POLICY_DEFS[run.key].label} {run.paidCount}명 · {won(run.collected)} 징수
+              {run.skipped.length > 0 && <p className="text-xs text-up">마이너스 한도 초과로 건너뛴 학생 {run.skipped.join(', ')}</p>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </GovCard>
   )
 }
 

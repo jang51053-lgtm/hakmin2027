@@ -2,9 +2,10 @@ import { useState } from 'react'
 import { DataView } from '../../components/DataView'
 import { ErrorText, Label, Modal, Toast } from '../../components/ui'
 import { repo } from '../../data'
-import type { Party } from '../../data/types'
+import type { Party, PartyFunding } from '../../data/types'
 import { useAction } from '../../lib/useAction'
 import { useData } from '../../lib/useData'
+import { shortDate, won } from '../../lib/format'
 import { usePermissions } from '../../lib/usePermissions'
 import { useToast } from '../../lib/useToast'
 import { Empty, GovButton, GovCard } from './govUi'
@@ -13,10 +14,10 @@ const COLORS = ['#1f6fe5', '#16a34a', '#e11d48', '#9333ea', '#ea580c', '#0891b2'
 
 /** 정당 — D-017, D-020. 창당·당대표는 교사가 등록, 가입은 당대표가 승인 */
 export function PartyTab() {
-  const { isTeacher, studentId } = usePermissions()
+  const { isTeacher, studentId, can } = usePermissions()
   const { state, reload } = useData(async () => {
-    const [assembly, students] = await Promise.all([repo.getAssembly(), repo.listStudents()])
-    return { assembly, students }
+    const [assembly, students, funding] = await Promise.all([repo.getAssembly(), repo.listStudents(), repo.getPartyFunding()])
+    return { assembly, students, funding }
   })
   const [editing, setEditing] = useState<Partial<Party> | null>(null)
   const toast = useToast()
@@ -30,7 +31,7 @@ export function PartyTab() {
   return (
     <>
       <DataView state={state} onRetry={reload}>
-        {({ assembly: a, students }) => {
+        {({ assembly: a, students, funding }) => {
           const name = (id: string) => students.find((s) => s.id === id)?.name ?? '학생'
           const myPartyId = a.parties.find((p) => studentId && p.members.includes(studentId))?.id
           const independents = a.voters.filter((id) => !a.parties.some((p) => p.members.includes(id)))
@@ -48,12 +49,14 @@ export function PartyTab() {
                   <li>• 당대표는 혼자 법안을 낼 수 있고, 회기마다 한 번 당론을 채택할 수 있어요. 당론이 정해지면 당원은 같은 표를 던져요.</li>
                   <li>• 당원은 당대표가 동의하면 법안을 낼 수 있어요. 무소속은 여러 명이 모여야 해요.</li>
                   <li>• 대통령은 회의 진행자라 정당에 들어가지 않아요.</li>
+                  <li>• {Number(funding.month.slice(5))}월 보조금은 기본 {won(funding.base)}에 당원 1명당 {won(funding.perMember)}을 더해 정당 계정에 지급해요.</li>
                 </ul>
               </GovCard>
               <ErrorText>{error}</ErrorText>
               <div className="grid gap-4 md:grid-cols-2">
                 {a.parties.map((p) => {
                   const leader = p.leaderId === studentId
+                  const account = funding.parties[p.id]
                   return (
                     <article key={p.id} className="overflow-hidden rounded-xl border border-gray-100 bg-white shadow-sm">
                       <div className="h-2" style={{ background: p.color }} />
@@ -97,6 +100,23 @@ export function PartyTab() {
                             ))}
                           </div>
                         )}
+                        {account && (
+                          <PartyFundingPanel
+                            account={account}
+                            busy={busy}
+                            onGrant={can('treasury.manage') ? () => {
+                              if (confirm(`${p.name} 정당 계정에 보조금 ${won(account.amountThisMonth)}을 지급할까요?`)) {
+                                void act(() => repo.grantPartySubsidy(p.id, funding.month), '정당 계정에 지급했어요')
+                              }
+                            } : undefined}
+                            onDistribute={leader || isTeacher ? () => {
+                              if (confirm(`${won(account.balance)}을 현재 당원들에게 나눠 줄까요?`)) {
+                                const requestId = crypto.randomUUID()
+                                void act(() => repo.distributePartySubsidy(p.id, requestId), '당원 계좌에 분배했어요')
+                              }
+                            } : undefined}
+                          />
+                        )}
                         <div className="mt-4 flex flex-wrap gap-2">
                           {studentId && a.voters.includes(studentId) && !myPartyId && !p.pending.includes(studentId) && (
                             <GovButton small disabled={busy} onClick={() => act(() => repo.requestJoinParty(p.id), '가입을 신청했어요. 당대표가 승인하면 들어가요')}>
@@ -114,7 +134,7 @@ export function PartyTab() {
                               <GovButton small tone="ghost" onClick={() => setEditing(p)}>
                                 고치기
                               </GovButton>
-                              <GovButton small tone="red" disabled={busy} onClick={() => confirm(`${p.name}을(를) 해산할까요?`) && act(() => repo.deleteParty(p.id), '해산했어요')}>
+                              <GovButton small tone="red" disabled={busy} onClick={() => confirm(`${p.name}을(를) 해산할까요? 남은 정당 보조금은 국고로 돌아가요.`) && act(() => repo.deleteParty(p.id), '해산했어요')}>
                                 해산
                               </GovButton>
                             </>
@@ -157,6 +177,36 @@ export function PartyTab() {
       </DataView>
       <Toast text={toast.text} />
     </>
+  )
+}
+
+function PartyFundingPanel({ account, busy, onGrant, onDistribute }: {
+  account: PartyFunding
+  busy: boolean
+  onGrant?: () => void
+  onDistribute?: () => void
+}) {
+  return (
+    <section className="mt-4 space-y-2 rounded-xl bg-gov-light p-3 text-sm" aria-label="정당 보조금">
+      <div className="flex flex-wrap justify-between gap-1">
+        <h4 className="font-black text-gov-blue">정당 보조금 잔액</h4>
+        <strong>{won(account.balance)}</strong>
+      </div>
+      <p className="text-xs text-gray-700">
+        {account.paidThisMonth ? '이번 달 지급 완료' : `이번 달 지급 예정 ${won(account.amountThisMonth)}`}
+      </p>
+      {account.recentGrants.length > 0 && (
+        <ul aria-label="최근 보조금 지급 내역" className="text-xs text-gray-700">
+          {account.recentGrants.map((grant) => <li key={grant.id}>{shortDate(grant.at)} 국고에서 {won(grant.amount)} 지급</li>)}
+        </ul>
+      )}
+      {(onGrant || onDistribute) && (
+        <div className="flex flex-wrap gap-2">
+          {onGrant && <GovButton small disabled={busy || account.paidThisMonth || account.amountThisMonth === 0} onClick={onGrant}>보조금 지급</GovButton>}
+          {onDistribute && <GovButton small tone="green" disabled={busy || account.balance === 0} onClick={onDistribute}>당원에게 분배</GovButton>}
+        </div>
+      )}
+    </section>
   )
 }
 

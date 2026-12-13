@@ -7,6 +7,7 @@ function accountLabel(ref: AccountRef, students?: Map<string, Student>) {
   if (ref.kind === 'market') return '주식시장'
   if (ref.kind === 'deposit') return '정기예금'
   if (ref.kind === 'escrow') return '의뢰 보관금'
+  if (ref.kind === 'party') return '정당 계정'
   const st = students?.get(ref.studentId)
   return st ? `${st.name}(${st.loginId})` : '학생'
 }
@@ -34,7 +35,8 @@ export function LedgerList({
         const incoming =
           perspective &&
           t.to.kind === perspective.kind &&
-          (t.to.kind !== 'student' || (perspective.kind === 'student' && t.to.studentId === perspective.studentId))
+          (t.to.kind !== 'student' || (perspective.kind === 'student' && t.to.studentId === perspective.studentId)) &&
+          (t.to.kind !== 'party' || (perspective.kind === 'party' && t.to.partyId === perspective.partyId))
         const amount = perspective ? (incoming ? t.amount : -t.amount) : t.amount
         return (
           <li key={t.id} className="grid grid-cols-[2.5rem_1fr_auto] items-center gap-3 border-b border-stock-sub2 py-3 last:border-0">

@@ -3,7 +3,7 @@ import { DataView } from '../../components/DataView'
 import { LawCard } from '../../components/LawView'
 import { ErrorText, Label, Modal, SectionTitle, Toast } from '../../components/ui'
 import { repo } from '../../data'
-import { POLICY_DEFS, POLICY_KEYS, type Policies, type PolicyKey } from '../../data/policies'
+import { EXTRA_TAX_KEYS, POLICY_DEFS, POLICY_KEYS, hasExtraTaxLaw, type Policies, type PolicyKey } from '../../data/policies'
 import type { Law, LawArticle, TeacherSettings } from '../../data/types'
 import { won } from '../../lib/format'
 import { useAction } from '../../lib/useAction'
@@ -28,7 +28,7 @@ export function LawTab() {
       <DataView state={state} onRetry={reload}>
         {({ settings, policies, laws }) => (
           <div className="space-y-6">
-            <SettingsForm settings={settings} onSaved={() => changed('설정을 저장했어요')} />
+            <SettingsForm settings={settings} laws={laws} onSaved={() => changed('설정을 저장했어요')} />
             <PolicyForm policies={policies} onSaved={() => changed('정책 값을 바꿨어요. 법전에 바로 보여요')} />
             <section className="space-y-3">
               <SectionTitle
@@ -88,7 +88,7 @@ function NumField({ label, value, onChange, hint }: { label: string; value: numb
   )
 }
 
-function SettingsForm({ settings, onSaved }: { settings: TeacherSettings; onSaved: () => void }) {
+function SettingsForm({ settings, laws, onSaved }: { settings: TeacherSettings; laws: Law[]; onSaved: () => void }) {
   const [s, setS] = useState(settings)
   const { run, busy, error } = useAction()
   const set = <K extends keyof TeacherSettings>(k: K, v: TeacherSettings[K]) => setS({ ...s, [k]: v })
@@ -143,6 +143,29 @@ function SettingsForm({ settings, onSaved }: { settings: TeacherSettings; onSave
           </label>
         ))}
       </div>
+
+      {s.unlocks.extraTaxes && (
+        <fieldset className="mt-4 space-y-2">
+          <legend className="mb-2 text-sm font-black text-stock-ink2">시행할 추가 세금</legend>
+          <div className="flex flex-wrap gap-3">
+            {EXTRA_TAX_KEYS.map((key) => {
+              const inLaw = hasExtraTaxLaw(laws, key)
+              return (
+                <label key={key} className="flex items-center gap-2 text-sm font-bold text-stock-ink2">
+                  <input
+                    type="checkbox"
+                    className="size-4"
+                    checked={inLaw && !!s.extraTaxEnabled[key]}
+                    disabled={!inLaw}
+                    onChange={(e) => set('extraTaxEnabled', { ...s.extraTaxEnabled, [key]: e.target.checked })}
+                  />
+                  {POLICY_DEFS[key].label}{!inLaw && ' (법 조문 필요)'}
+                </label>
+              )
+            })}
+          </div>
+        </fieldset>
+      )}
 
       <div className="mt-4 flex items-center gap-3">
         <button className="btn bg-gov-blue px-5 py-2.5 text-white" disabled={busy || !dirty} onClick={() => run(() => repo.saveSettings(s), onSaved)}>

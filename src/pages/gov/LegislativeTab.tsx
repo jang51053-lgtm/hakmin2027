@@ -4,7 +4,7 @@ import { LawCard, LawText } from '../../components/LawView'
 import { ErrorText, Label, Modal, Pill, Toast } from '../../components/ui'
 import { repo } from '../../data'
 import { POLICY_DEFS, POLICY_KEYS, formatPolicy, type Policies, type PolicyKey } from '../../data/policies'
-import { BILL_KIND_LABEL, VOTE_LABEL, type AssemblyView, type BillChange, type BillStatus, type BillView, type Law, type Student, type VoteChoice } from '../../data/types'
+import { BILL_KIND_LABEL, REMOVAL_LABEL, VOTE_LABEL, type AssemblyView, type BillChange, type BillStatus, type BillView, type Law, type Student, type VoteChoice } from '../../data/types'
 import { shortDate, won } from '../../lib/format'
 import { useAction } from '../../lib/useAction'
 import { useData } from '../../lib/useData'
@@ -24,6 +24,7 @@ const STATUS: Record<BillStatus, { label: string; tone: 'gray' | 'green' | 'blue
   promulgated: { label: '공포·시행', tone: 'green' },
   vetoed: { label: '거부권 행사', tone: 'red' },
   executed: { label: '예산 집행', tone: 'green' },
+  officeEnded: { label: '임기 종료', tone: 'green' },
   withdrawn: { label: '철회', tone: 'gray' },
 }
 
@@ -124,11 +125,11 @@ function BillBoard({ d, onDone }: { d: Data; onDone: (m?: string) => void }) {
   const bills = d.assembly.bills
   const groups: { title: string; list: BillView[] }[] = [
     { title: '🗳️ 표결 중', list: bills.filter((b) => b.status === 'voting') },
-    { title: '📌 공포·집행 기다리는 법안', list: bills.filter((b) => b.status === 'passed' || b.status === 'approved') },
+    { title: '📌 가결 후 처리 중', list: bills.filter((b) => b.status === 'passed' || b.status === 'approved') },
     { title: '📋 안건 (표결 전)', list: bills.filter((b) => b.status === 'tabled') },
     { title: '✋ 공동발의 모으는 중', list: bills.filter((b) => b.status === 'gathering') },
   ]
-  const done = bills.filter((b) => ['failed', 'returned', 'promulgated', 'vetoed', 'executed', 'withdrawn'].includes(b.status))
+  const done = bills.filter((b) => ['failed', 'returned', 'promulgated', 'vetoed', 'executed', 'officeEnded', 'withdrawn'].includes(b.status))
   return (
     <div className="space-y-5">
       {groups.map((g) =>
@@ -161,7 +162,10 @@ function BillCard({ b, d, onDone }: { b: BillView; d: Data; onDone: (m?: string)
   const name = (id: string) => d.students.find((s) => s.id === id)?.name ?? '학생'
   const act = (fn: () => Promise<unknown>, msg: string) => run(fn, () => onDone(msg))
   const myCosign = b.cosigners.find((c) => c.studentId === studentId)
-  const isVoter = !!studentId && a.voters.includes(studentId)
+  const target = b.change.kind === 'removeOfficial' ? b.change.target : undefined
+  const voters = b.removalVote?.voters ?? a.voters
+  const isVoter = !!studentId && voters.includes(studentId)
+  const canManageVote = can('session.run') && (!target || studentId !== target.studentId)
   const leader = a.myParty?.isLeader
   const st = STATUS[b.status]
 
@@ -169,7 +173,7 @@ function BillCard({ b, d, onDone }: { b: BillView; d: Data; onDone: (m?: string)
     <article className={`rounded-xl border bg-white p-5 shadow-sm ${b.status === 'voting' ? 'border-gov-gold ring-2 ring-gov-gold/40' : 'border-gray-100'}`}>
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="text-xs font-black text-gray-400">제{b.no}호</span>
-        <Pill tone="blue">{BILL_KIND_LABEL[b.change.kind]}</Pill>
+        <Pill tone="blue">{target ? REMOVAL_LABEL[target.kind] : BILL_KIND_LABEL[b.change.kind]}</Pill>
         <Pill tone={st.tone}>{st.label}</Pill>
         {b.constitutional && <Pill tone="gold">헌법 개정 · 재적 전원 찬성</Pill>}
       </div>
@@ -191,17 +195,21 @@ function BillCard({ b, d, onDone }: { b: BillView; d: Data; onDone: (m?: string)
         {shortDate(b.createdAt)}
       </p>
 
-      <ChangeView change={b.change} laws={d.laws} policies={d.policies} />
-      <p className="mt-3 rounded-lg bg-gov-light px-3 py-2 text-sm text-gray-700">
-        <b className="text-gov-blue">제안 이유</b> {b.reason}
-      </p>
+      {target ? (
+        <p className="mt-3 text-sm text-gray-700">대상 {name(target.studentId)} · {target.positionName}</p>
+      ) : <ChangeView change={b.change} laws={d.laws} policies={d.policies} />}
+      {b.reason && (
+        <p className="mt-3 rounded-lg bg-gov-light px-3 py-2 text-sm text-gray-700">
+          <b className="text-gov-blue">제안 이유</b> {b.reason}
+        </p>
+      )}
 
       {/* 표결 중 */}
       {b.status === 'voting' && (
         <div className="mt-4 space-y-3 rounded-xl bg-amber-50/60 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
             <span className="font-bold text-gray-700">
-              {b.votedCount} / {a.voters.length}명 투표 · 결과는 마감 후 공개
+              {b.votedCount} / {voters.length}명 투표 · 결과는 마감 후 공개
             </span>
             <span className="flex flex-wrap gap-1">
               {b.partyLines.map((l) => (
@@ -230,7 +238,7 @@ function BillCard({ b, d, onDone }: { b: BillView; d: Data; onDone: (m?: string)
               {b.myLine && <span className="text-xs font-bold text-amber-700">우리 당 당론: {VOTE_LABEL[b.myLine]}</span>}
             </div>
           )}
-          {leader && !a.myParty?.lineUsedThisSession && (
+          {!target && leader && !a.myParty?.lineUsedThisSession && (
             <div className="flex flex-wrap items-center gap-2 border-t border-amber-200 pt-3">
               <span className="text-xs font-bold text-amber-800">당대표: 당론 채택 (이번 회기 1번)</span>
               {(['yes', 'no', 'abstain'] as VoteChoice[]).map((c) => (
@@ -249,7 +257,7 @@ function BillCard({ b, d, onDone }: { b: BillView; d: Data; onDone: (m?: string)
               ))}
             </div>
           )}
-          {can('session.run') && (
+          {canManageVote && (
             <GovButton tone="blue" disabled={busy} onClick={() => confirm('표결을 마감하고 결과를 공표할까요?') && act(() => repo.closeVote(b.id), '표결을 마감했어요')}>
               🔔 표결 마감 · 결과 공표
             </GovButton>
@@ -258,7 +266,7 @@ function BillCard({ b, d, onDone }: { b: BillView; d: Data; onDone: (m?: string)
       )}
 
       {/* 결과 */}
-      {b.result && b.votes && <ResultView b={b} d={d} />}
+      {b.result && <ResultView b={b} d={d} />}
 
       {b.returnReason && <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-up">⚖️ 교사 반려: {b.returnReason}</p>}
       {b.vetoReason && <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-up">🛑 대통령 거부권: {b.vetoReason}</p>}
@@ -271,6 +279,9 @@ function BillCard({ b, d, onDone }: { b: BillView; d: Data; onDone: (m?: string)
         <p className="mt-3 text-sm font-bold text-emerald-700">
           ✅ {b.promulgatedAt && shortDate(b.promulgatedAt)} 공포 · {b.promulgatedBy} · 법전에 반영됐어요
         </p>
+      )}
+      {b.status === 'officeEnded' && b.executedAt && (
+        <p className="mt-3 text-sm font-bold text-emerald-700">{shortDate(b.executedAt)} 교사 확인으로 해당 직책의 임기가 끝났어요.</p>
       )}
 
       <ErrorText>{error}</ErrorText>
@@ -285,7 +296,7 @@ function BillCard({ b, d, onDone }: { b: BillView; d: Data; onDone: (m?: string)
             </GovButton>
           </>
         )}
-        {b.status === 'tabled' && can('session.run') && (
+        {b.status === 'tabled' && canManageVote && (
           <GovButton tone="gold" disabled={busy} onClick={() => act(() => repo.startVote(b.id), '표결을 시작했어요')}>
             🗳️ 표결 시작
           </GovButton>
@@ -297,14 +308,17 @@ function BillCard({ b, d, onDone }: { b: BillView; d: Data; onDone: (m?: string)
         )}
         {b.status === 'passed' && isTeacher && b.change.kind !== 'budget' && (
           <>
-            <GovButton tone="green" disabled={busy} onClick={() => act(() => repo.reviewBill(b.id, true), '허가했어요. 대통령이 공포하면 시행돼요')}>
-              ⚖️ 허가
+            <GovButton tone="green" disabled={busy} onClick={() => {
+              if (target && !confirm(`${target.positionName} 임기를 종료할까요?`)) return
+              void act(() => repo.reviewBill(b.id, true), target ? '공식 임기를 종료했어요' : '허가했어요. 대통령이 공포하면 시행돼요')
+            }}>
+              {target ? '확인 · 임기 종료' : '⚖️ 허가'}
             </GovButton>
             <GovButton
               tone="red"
               disabled={busy}
               onClick={() => {
-                const r = prompt('반려 사유 (헌법 어느 부분에 어긋나는지)')
+                const r = prompt(target ? '반려 사유' : '반려 사유 (헌법 어느 부분에 어긋나는지)')
                 if (r) act(() => repo.reviewBill(b.id, false, r), '반려했어요')
               }}
             >
@@ -357,13 +371,15 @@ function ResultView({ b, d }: { b: BillView; d: Data }) {
   const r = b.result!
   const name = (id: string) => d.students.find((s) => s.id === id)?.name ?? '학생'
   const pct = (n: number) => (r.eligible ? (n / r.eligible) * 100 : 0)
+  const requirement = r.requiredRemovalVotes !== undefined ? `${r.requiredRemovalVotes}명 이상 찬성 필요` + (b.removalVote ? `, 재적의 ${b.removalVote.denominator}분의 ${b.removalVote.numerator}` : '') :
+    b.constitutional ? '재적 전원 찬성 필요' : `출석의 ${r.passRate}% 이상 찬성`
   return (
     <div className="mt-4 rounded-xl bg-gov-light p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className={`text-lg font-black ${r.passed ? 'text-emerald-700' : 'text-gray-500'}`}>{r.passed ? '가결' : '부결'}</p>
         <p className="text-sm font-bold text-gray-600">
           찬성 {r.yes} · 반대 {r.no} · 기권 {r.abstain} / 재적 {r.eligible}
-          <span className="ml-1 text-xs text-gray-400">({b.constitutional ? '재적 전원 찬성 필요' : `출석의 ${r.passRate}% 이상 찬성`})</span>
+          <span className="ml-1 text-xs text-gray-400">({requirement})</span>
         </p>
       </div>
       <div className="mt-2 flex h-3 overflow-hidden rounded-full bg-white">
@@ -371,7 +387,7 @@ function ResultView({ b, d }: { b: BillView; d: Data }) {
         <div className="bg-red-500" style={{ width: `${pct(r.no)}%` }} />
         <div className="bg-gray-400" style={{ width: `${pct(r.abstain)}%` }} />
       </div>
-      <div className="mt-3 flex flex-wrap gap-1.5">
+      {b.votes && <div className="mt-3 flex flex-wrap gap-1.5">
         {d.assembly.voters.map((id) => {
           const v = b.votes?.[id]
           return (
@@ -380,7 +396,7 @@ function ResultView({ b, d }: { b: BillView; d: Data }) {
             </span>
           )
         })}
-      </div>
+      </div>}
       {b.partyLines.length > 0 && (
         <p className="mt-2 text-xs text-gray-500">
           당론: {b.partyLines.map((l) => `${l.partyName} ${l.choice ? VOTE_LABEL[l.choice] : ''}`).join(' · ')}
@@ -468,6 +484,7 @@ function ProposeModal({ d, onClose, onDone }: { d: Data; onClose: () => void; on
   const [kind, setKind] = useState<Kind>('policy')
   const [title, setTitle] = useState('')
   const [reason, setReason] = useState('')
+  const [removalAssignmentId, setRemovalAssignmentId] = useState('')
   const [lawId, setLawId] = useState(d.laws.find((l) => l.kind === 'law')?.id ?? '')
   const [articleId, setArticleId] = useState('')
   const [newLawTitle, setNewLawTitle] = useState('')
@@ -479,12 +496,23 @@ function ProposeModal({ d, onClose, onDone }: { d: Data; onClose: () => void; on
   const [cosigners, setCosigners] = useState<string[]>([])
   const { run, busy, error } = useAction()
 
-  const party = a.myParty
+  const removalTargets = a.removalTargets.filter((target) => target.studentId !== studentId)
+  const removalTarget = kind === 'removeOfficial' ? removalTargets.find((target) => target.assignmentId === removalAssignmentId) : undefined
+  const party = a.myParty?.party.leaderId === removalTarget?.studentId ? undefined : a.myParty
   const need = party ? (party.isLeader ? 1 : d.policies['bill.partyMembers']) : d.policies['bill.independents']
   const law = d.laws.find((l) => l.id === lawId)
   const article = law?.articles.find((x) => x.id === articleId)
-  const kinds: Kind[] = ['policy', 'enact', 'amend', 'repeal', ...(can('treasury.manage') ? (['budget'] as Kind[]) : [])]
-  const others = d.students.filter((s) => s.id !== studentId && a.voters.includes(s.id))
+  const kinds: Kind[] = ['policy', 'enact', 'amend', 'repeal']
+  if (can('treasury.manage')) kinds.push('budget')
+  if (removalTargets.length > 0) kinds.push('removeOfficial')
+  const availablePolicies = POLICY_KEYS.filter((key) => {
+    if (key.startsWith('vote.removal')) return a.removalTargets.length > 0
+    if (key.startsWith('tax.') && key !== 'tax.income') {
+      return d.laws.some((law) => law.articles.some((article) => article.text.includes(`{${key}}`)))
+    }
+    return true
+  })
+  const others = d.students.filter((s) => s.id !== studentId && s.id !== removalTarget?.studentId && a.voters.includes(s.id))
 
   const pickArticle = (id: string) => {
     setArticleId(id)
@@ -505,6 +533,9 @@ function ProposeModal({ d, onClose, onDone }: { d: Data; onClose: () => void; on
         return { kind, lawId, articleId, articleTitle, text, before: { title: '', text: '' } }
       case 'repeal':
         return { kind, lawId, articleId, before: { title: '', text: '' } }
+      case 'removeOfficial':
+        if (!removalTarget) throw new Error('대상 직책을 골라 주세요.')
+        return { kind, target: removalTarget }
       case 'budget': {
         const list = items.map((it) => ({ name: it.name, amount: Number(it.amount) || 0 }))
         return { kind, items: list, total: list.reduce((s, it) => s + it.amount, 0) }
@@ -523,9 +554,22 @@ function ProposeModal({ d, onClose, onDone }: { d: Data; onClose: () => void; on
           ))}
         </div>
 
-        <Label text="법안 이름">
-          <input className="field" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="예: 자유입출금 이자 올리기" />
-        </Label>
+        {kind === 'removeOfficial' ? (
+          <Label text="탄핵·불신임 대상">
+            <select className="field" value={removalAssignmentId} onChange={(e) => setRemovalAssignmentId(e.target.value)}>
+              <option value="">대상 직책 고르기</option>
+              {removalTargets.map((target) => (
+                <option key={target.assignmentId} value={target.assignmentId}>
+                  {REMOVAL_LABEL[target.kind]} · {target.positionName} · {d.students.find((s) => s.id === target.studentId)?.name}
+                </option>
+              ))}
+            </select>
+          </Label>
+        ) : (
+          <Label text="법안 이름">
+            <input className="field" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="예: 자유입출금 이자 올리기" />
+          </Label>
+        )}
 
         {kind === 'policy' && (
           <div className="grid gap-2 sm:grid-cols-2">
@@ -539,7 +583,7 @@ function ProposeModal({ d, onClose, onDone }: { d: Data; onClose: () => void; on
                   setPolicyTo(String(d.policies[k]))
                 }}
               >
-                {POLICY_KEYS.map((k) => (
+                {availablePolicies.map((k) => (
                   <option key={k} value={k}>
                     {POLICY_DEFS[k].label}
                   </option>
@@ -631,7 +675,7 @@ function ProposeModal({ d, onClose, onDone }: { d: Data; onClose: () => void; on
           </div>
         )}
 
-        <Label text="제안 이유">
+        <Label text="제안 이유" hint={kind === 'removeOfficial' ? '상세 사유는 대상 학생과 선생님에게만 공개돼요.' : undefined}>
           <textarea className="field h-20" value={reason} onChange={(e) => setReason(e.target.value)} />
         </Label>
 
@@ -661,7 +705,9 @@ function ProposeModal({ d, onClose, onDone }: { d: Data; onClose: () => void; on
         {party?.isLeader && kind !== 'budget' && <p className="text-xs font-bold text-emerald-700">당대표는 혼자 발의할 수 있어요. 바로 안건이 돼요.</p>}
 
         <ErrorText>{error}</ErrorText>
-        <GovButton tone="blue" disabled={busy} onClick={() => run(() => repo.proposeBill({ title, reason, change: build(), cosignerIds: cosigners }), onDone)}>
+        <GovButton tone="blue" disabled={busy || (kind === 'removeOfficial' && !removalTarget)} onClick={() => run(() => repo.proposeBill({
+          title, reason, change: build(), cosignerIds: cosigners.filter((id) => id !== removalTarget?.studentId),
+        }), onDone)}>
           {busy ? '올리는 중…' : '발의하기'}
         </GovButton>
       </div>

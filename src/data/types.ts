@@ -1,7 +1,7 @@
 // 학민 2027 도메인 타입
 // 마스터 플랜 v1.1 / decisions.md의 결정 번호(D-xxx)를 주석으로 남긴다.
 
-import type { FinePolicyKey, PolicyKey, SalaryPolicyKey } from './policies'
+import type { ExtraTaxKey, FinePolicyKey, MonthlyTaxKey, PolicyKey, SalaryPolicyKey } from './policies'
 
 /** 시스템이 할 수 있는 일. 목록은 코드에 고정한다 (D-003). */
 export const PERMISSIONS = {
@@ -102,6 +102,8 @@ export type AccountRef =
   | { kind: 'deposit' }
   /** 학생 의뢰 보관금 — D-011 */
   | { kind: 'escrow' }
+  /** 정당이 당원에게 분배할 보조금 — D-027 */
+  | { kind: 'party'; partyId: string }
 
 export type LedgerCategory =
   | 'salary'
@@ -120,6 +122,7 @@ export type LedgerCategory =
   | 'deposit'
   | 'dividend'
   | 'refund'
+  | 'subsidy'
 
 export const CATEGORY_LABEL: Record<LedgerCategory, string> = {
   salary: '월급',
@@ -138,6 +141,7 @@ export const CATEGORY_LABEL: Record<LedgerCategory, string> = {
   deposit: '정기예금',
   dividend: '배당',
   refund: '환불·청산',
+  subsidy: '정당 보조금',
 }
 
 /** 추가 전용 원장의 거래 한 건. 금액은 정수 원. 고치거나 지우지 않는다. */
@@ -185,6 +189,7 @@ export interface TeacherSettings {
   levelUpBonus: { fromLevel: number; multiplier: number }[]
   /** 법으로 해금되는 제도 (D-021) */
   unlocks: { impeachment: boolean; veto: boolean; extraTaxes: boolean }
+  extraTaxEnabled: Partial<Record<ExtraTaxKey, boolean>>
   /** 학년도 시작일 (첫 월급 기간의 시작) */
   yearStart: string
   /** 유료 로또 응모 허용 — D-012 */
@@ -260,6 +265,7 @@ export interface InventoryItem {
   icon: string
   kind: ShopItem['kind']
   price: number
+  taxPaid?: number
   boughtAt: string
   usedAt?: string
   liquidatedAt?: string
@@ -371,6 +377,22 @@ export interface MarketView {
   /** 학생에게만 */
   holdings?: Holding[]
   feePct: number
+  tradeTaxPct: number
+}
+
+export interface MonthlyTaxRun {
+  key: MonthlyTaxKey
+  month: string
+  collected: number
+  paidCount: number
+  skipped: string[]
+}
+
+export interface ExtraTaxView {
+  month: string
+  monthlyDay: number
+  rates: Record<ExtraTaxKey, number>
+  runs: MonthlyTaxRun[]
 }
 
 /** 급여 한 사람분 — D-014 */
@@ -433,6 +455,13 @@ export interface ClassGoals {
 
 // ───────────────────────── 4단계: 학민정부 ─────────────────────────
 
+export interface PartyFunding {
+  balance: number
+  amountThisMonth: number
+  paidThisMonth: boolean
+  recentGrants: Pick<LedgerTransaction, 'id' | 'at' | 'amount'>[]
+}
+
 /** 정당 — D-017, D-020. 당대표는 1인 발의·당원 발의 동의·회기당 당론 채택 1회 */
 export interface Party {
   id: string
@@ -469,6 +498,16 @@ export type BillChange =
   | { kind: 'repeal'; lawId: string; articleId: string; before: { title: string; text: string } }
   | { kind: 'policy'; key: PolicyKey; from: number; to: number }
   | { kind: 'budget'; items: { name: string; amount: number }[]; total: number }
+  | { kind: 'removeOfficial'; target: RemovalTarget }
+
+export interface RemovalTarget {
+  assignmentId: string
+  studentId: string
+  positionName: string
+  kind: 'impeachment' | 'noConfidence'
+}
+
+export const REMOVAL_LABEL = { impeachment: '탄핵', noConfidence: '불신임' } as const
 
 export const BILL_KIND_LABEL: Record<BillChange['kind'], string> = {
   enact: '제정',
@@ -476,6 +515,7 @@ export const BILL_KIND_LABEL: Record<BillChange['kind'], string> = {
   repeal: '폐지',
   policy: '정책 값 변경',
   budget: '예산안',
+  removeOfficial: '탄핵·불신임',
 }
 
 /**
@@ -483,7 +523,7 @@ export const BILL_KIND_LABEL: Record<BillChange['kind'], string> = {
  * 가결 → approved 교사 허가 / returned 교사 반려 → promulgated 공포 / vetoed 거부권
  * 예산안: passed → executed 교사 구매·집행
  */
-export type BillStatus = 'gathering' | 'tabled' | 'voting' | 'passed' | 'failed' | 'approved' | 'returned' | 'promulgated' | 'vetoed' | 'executed' | 'withdrawn'
+export type BillStatus = 'gathering' | 'tabled' | 'voting' | 'passed' | 'failed' | 'approved' | 'returned' | 'promulgated' | 'vetoed' | 'executed' | 'officeEnded' | 'withdrawn'
 
 export interface Cosigner {
   studentId: string
@@ -497,6 +537,7 @@ export interface BillResult {
   /** 재적 (투표권 있는 사람) */
   eligible: number
   passRate: number
+  requiredRemovalVotes?: number
   passed: boolean
   closedAt: string
 }
@@ -517,6 +558,7 @@ export interface Bill {
   createdAt: string
   votes: Record<string, VoteChoice>
   partyLines: { partyId: string; choice: VoteChoice; at: string }[]
+  removalVote?: { voters: string[]; numerator: number; denominator: number }
   result?: BillResult
   returnReason?: string
   vetoReason?: string
@@ -548,6 +590,7 @@ export interface AssemblyView {
   /** 투표권 있는 학생 id (대통령·투표권 없음 제외) */
   voters: string[]
   presidentIds: string[]
+  removalTargets: RemovalTarget[]
   /** 내가 당대표인 정당 / 이번 회기 당론을 이미 썼는지 */
   myParty?: { party: Party; isLeader: boolean; lineUsedThisSession: boolean }
 }

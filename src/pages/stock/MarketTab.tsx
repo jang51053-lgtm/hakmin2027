@@ -37,6 +37,7 @@ export function MarketTab({ onPhaseChange }: { onPhaseChange?: () => void }) {
                   <span className="text-lg font-black">제{m.state.day}일</span>
                   <PhaseBadge phase={m.state.phase} />
                   <span className="text-xs text-stock-ink3">매도 수수료 {m.feePct}% (국고로)</span>
+                  {m.tradeTaxPct > 0 && <span className="text-xs text-stock-ink3">주식 거래세 {m.tradeTaxPct}%</span>}
                 </div>
                 {can('market.run') && (
                   <button
@@ -78,6 +79,7 @@ export function MarketTab({ onPhaseChange }: { onPhaseChange?: () => void }) {
                 {...trade}
                 holding={m.holdings?.find((h) => h.stockId === trade.stock.id)}
                 feePct={m.feePct}
+                tradeTaxPct={m.tradeTaxPct}
                 onClose={() => setTrade(null)}
                 onDone={(msg) => {
                   setTrade(null)
@@ -233,6 +235,7 @@ function TradeModal({
   side,
   holding,
   feePct,
+  tradeTaxPct,
   onClose,
   onDone,
 }: {
@@ -240,6 +243,7 @@ function TradeModal({
   side: 'buy' | 'sell'
   holding?: Holding
   feePct: number
+  tradeTaxPct: number
   onClose: () => void
   onDone: (msg: string) => void
 }) {
@@ -249,6 +253,7 @@ function TradeModal({
   const n = Number(qty)
   const amount = stock.price * n
   const fee = side === 'sell' ? Math.floor((amount * feePct) / 100) : 0
+  const tax = side === 'sell' ? Math.floor(amount * tradeTaxPct / 100) : 0
   return (
     <Modal title={`${stock.icon} ${stock.name} ${side === 'buy' ? '사기' : '팔기'}`} onClose={onClose}>
       <div className="space-y-3">
@@ -272,9 +277,11 @@ function TradeModal({
               {side === 'buy' ? '내는 돈' : '판 금액'} {won(amount)}
             </p>
             {side === 'sell' && (
-              <p className="text-stock-ink3">
-                수수료 {feePct}% -{won(fee)} → 받는 돈 <b className="text-stock-ink">{won(amount - fee)}</b>
-              </p>
+              <div className="text-stock-ink3">
+                <p>수수료 {feePct}% −{won(fee)}</p>
+                {tradeTaxPct > 0 && <p>거래세 {tradeTaxPct}% −{won(tax)}</p>}
+                <p>정산 금액 <b className="text-stock-ink">{won(amount - fee - tax)}</b></p>
+              </div>
             )}
           </div>
         )}

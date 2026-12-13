@@ -1,7 +1,8 @@
-import { FINE_POLICY_KEYS, POLICY_DEFS, POLICY_KEYS, formatPolicy, type FinePolicyKey, type Policies, type PolicyKey } from '../policies'
+import { EXTRA_TAX_KEYS, FINE_POLICY_KEYS, POLICY_DEFS, POLICY_KEYS, defaultPolicies, formatPolicy, hasExtraTaxLaw, type ExtraTaxKey, type FinePolicyKey, type Policies, type PolicyKey } from '../policies'
 import { DataError, type DataRepository } from '../repository'
 import {
   PERMISSION_KEYS,
+  REMOVAL_LABEL,
   TALENTS,
   VOTE_LABEL,
   type GrowthBoard,
@@ -15,6 +16,7 @@ import {
   type BillView,
   type Complaint,
   type ExecutiveOrder,
+  type ExtraTaxView,
   type Poll,
   type ProposeBillInput,
   type VoteChoice,
@@ -27,8 +29,11 @@ import {
   type Law,
   type LedgerTransaction,
   type MyAccount,
+  type Party,
+  type PartyFunding,
   type Permission,
   type Position,
+  type RemovalTarget,
   type Session,
   type Student,
   type TeacherSettings,
@@ -39,19 +44,23 @@ import {
   balanceOf,
   buildPayroll,
   closeQuestDraft,
+  collectMonthlyTaxes,
+  dueMonthlyTaxes,
   enforceArrears,
+  extraTaxRate,
   inArrears,
   isDuplicate,
   minBalanceSince,
   post,
   sameAccount,
+  seoulDate,
   settleDue,
   studentBalance,
   studentRef,
   treasuryBalance,
   ymd,
 } from './economy'
-import { DB_VERSION, DEFAULT_PIN, MOCK_TEACHER, createSeedDb, type MockDb } from './seed'
+import { DB_VERSION, DEFAULT_PIN, MOCK_TEACHER, createSeedDb, partySubsidyArticle, type MockDb } from './seed'
 
 /** 한 레벨에 필요한 칸 — D-024 */
 const GROWTH_SLOTS = 12
@@ -69,6 +78,38 @@ const isWholeWon = (n: number) => Number.isInteger(n) && n > 0 && n <= 100_000_0
 const latestFirst = (list: LedgerTransaction[], limit: number) =>
   [...list].sort((a, b) => b.at.localeCompare(a.at)).slice(0, limit)
 
+const subsidyMonth = () => seoulDate().slice(0, 7)
+const subsidyKey = (partyId: string, month: string) => `subsidy:grant:${partyId}:${month}`
+const partyRef = (partyId: string): AccountRef => ({ kind: 'party', partyId })
+const currentPartyMembers = (db: MockDb, party: Party) => db.students.filter((student) => party.members.includes(student.id))
+const subsidyAmount = (db: MockDb, party: Party) =>
+  db.policies['party.subsidyBase'] + db.policies['party.subsidyPerMember'] * currentPartyMembers(db, party).length
+
+function upgradeDb(data: Omit<MockDb, 'version'> & { version: number }): MockDb | null {
+  if (!Array.isArray(data?.students) || !Array.isArray(data.ledger)) return null
+  if (data.version === DB_VERSION) return { ...data, version: DB_VERSION }
+  if (![6, 7, 8].includes(data.version) || !Array.isArray(data.laws) || !data.policies || !data.settings) return null
+
+  const revision = { at: now(), by: '시스템', summary: '정당 보조금 조항 추가' }
+  const assemblyLaw = data.laws.find((law) => law.id === 'assembly')
+  if (data.version === 6 && assemblyLaw) {
+    if (!assemblyLaw.articles.some((article) => article.id === partySubsidyArticle.id)) {
+      assemblyLaw.articles.push({ ...partySubsidyArticle })
+      assemblyLaw.revisions.unshift(revision)
+    }
+  } else if (data.version === 6) {
+    data.laws.push({ id: 'party-subsidy', kind: 'law', title: '정당 보조금법', articles: [{ ...partySubsidyArticle }], revisions: [revision] })
+  }
+
+  return {
+    ...data,
+    version: DB_VERSION,
+    policies: { ...defaultPolicies(), ...data.policies },
+    settings: { ...data.settings, extraTaxEnabled: data.settings.extraTaxEnabled ?? {} },
+    monthlyTaxRuns: data.monthlyTaxRuns ?? [],
+  }
+}
+
 /**
  * 가짜 데이터 창구. 브라우저 localStorage에 저장한다 (기기마다 따로).
  * 권한 검사와 돈 규칙은 여기서 지킨다. Supabase 구현에서는 RLS·RPC가 같은 일을 한다.
@@ -81,8 +122,12 @@ export class MockRepository implements DataRepository {
     try {
       const raw = localStorage.getItem(DB_KEY)
       if (raw) {
-        const parsed = JSON.parse(raw) as MockDb
-        if (parsed.version === DB_VERSION) return parsed
+        const parsed = JSON.parse(raw)
+        const upgraded = upgradeDb(parsed)
+        if (upgraded) {
+          if (parsed.version !== DB_VERSION) localStorage.setItem(DB_KEY, JSON.stringify(upgraded))
+          return upgraded
+        }
       }
     } catch {
       /* 깨진 저장값은 새로 만든다 */
@@ -96,22 +141,37 @@ export class MockRepository implements DataRepository {
   private mutate<T>(fn: (db: MockDb) => T): T {
     const draft = structuredClone(this.db)
     const result = fn(draft)
-    this.db = draft
     localStorage.setItem(DB_KEY, JSON.stringify(draft))
+    this.db = draft
     return result
+  }
+
+  private async settleMonthlyTaxes() {
+    const today = seoulDate()
+    if (dueMonthlyTaxes(this.db, today).length === 0) return
+    await navigator.locks.request(DB_KEY, () => {
+      this.db = this.load()
+      if (dueMonthlyTaxes(this.db, today).length > 0) this.mutate((db) => collectMonthlyTaxes(db, today))
+    })
   }
 
   // ── 세션과 권한
   private readSession(): Session | null {
     try {
       const raw = localStorage.getItem(SESSION_KEY)
-      const s = raw ? (JSON.parse(raw) as Session) : null
-      // 가져오기·초기화로 학생이 사라졌으면 로그인을 끊는다
-      if (s?.role === 'student' && !this.db.students.some((st) => st.id === s.studentId)) return null
-      return s
+      if (!raw) return null
+      try {
+        const s = JSON.parse(raw) as Session | null
+        if (s?.role === 'teacher' && s.email === MOCK_TEACHER.email) return s
+        if (s?.role === 'student' && this.db.students.some((student) => student.id === s.studentId)) return s
+      } catch {
+        // 읽을 수 없는 값도 무효 세션으로 정리한다.
+      }
+      localStorage.removeItem(SESSION_KEY)
     } catch {
-      return null
+      // 브라우저가 저장소 접근을 막으면 로그아웃 상태로 처리한다.
     }
+    return null
   }
 
   private requireSession(): Session {
@@ -157,7 +217,9 @@ export class MockRepository implements DataRepository {
   // ── 로그인
   async getSession() {
     await delay(40)
-    return this.readSession()
+    const session = this.readSession()
+    if (session) await this.settleMonthlyTaxes()
+    return session
   }
 
   async signIn(loginIdOrEmail: string, password: string) {
@@ -173,6 +235,7 @@ export class MockRepository implements DataRepository {
       }
     }
     if (!session) throw new DataError('auth', '아이디 또는 비밀번호가 맞지 않아요.')
+    await this.settleMonthlyTaxes()
     localStorage.setItem(SESSION_KEY, JSON.stringify(session))
     return session
   }
@@ -374,6 +437,7 @@ export class MockRepository implements DataRepository {
   async getMyWallet(limit = 20) {
     await delay()
     const s = this.requireStudent()
+    await this.settleMonthlyTaxes()
     return this.walletOf(s.studentId, limit)
   }
 
@@ -386,6 +450,7 @@ export class MockRepository implements DataRepository {
   async getTreasury() {
     await delay()
     const s = this.requireSession()
+    await this.settleMonthlyTaxes()
     const t: AccountRef = { kind: 'treasury' }
     const canSee = s.role === 'teacher' || this.permissionsOf(s.studentId).includes('treasury.manage')
     return {
@@ -649,15 +714,25 @@ export class MockRepository implements DataRepository {
   async buyItem(requestId: string, itemId: string) {
     await delay()
     const s = this.requireStudent()
-    if (isDuplicate(this.db, requestId)) return this.db.inventory.filter((i) => i.studentId === s.studentId).at(-1)!
+    await this.settleMonthlyTaxes()
+    const previous = this.db.ledger.find((entry) => entry.requestId === requestId)
+    if (previous) {
+      const receipt = this.db.inventory.find((item) => item.id === previous.id && item.studentId === s.studentId && item.itemId === itemId)
+        ?? this.db.inventory.find((item) => item.studentId === s.studentId && item.itemId === itemId && previous.category === 'shop' && sameAccount(previous.from, studentRef(s.studentId)) && Math.abs(Date.parse(item.boughtAt) - Date.parse(previous.at)) < 1000)
+      if (receipt) return receipt
+      throw new DataError('invalid', '이 결제 요청은 이미 처리됐어요.')
+    }
     return this.mutate((db) => {
       const item = db.shopItems.find((i) => i.id === itemId && i.active)
       if (!item) throw new DataError('invalid', '지금 팔지 않는 물건이에요.')
       if (item.stock !== null && item.stock <= 0) throw new DataError('invalid', '다 팔렸어요.')
-      this.requireSpend(db, s.studentId, item.price)
-      post(db, { requestId, from: studentRef(s.studentId), to: { kind: 'treasury' }, amount: item.price, reason: `상점 구매: ${item.name}`, category: 'shop', by: s.name })
+      const taxPct = extraTaxRate(db, 'tax.consumption')
+      const taxPaid = Math.floor(item.price * taxPct / 100)
+      this.requireSpend(db, s.studentId, item.price + taxPaid)
+      const purchase = post(db, { requestId, from: studentRef(s.studentId), to: { kind: 'treasury' }, amount: item.price, reason: `상점 구매: ${item.name}`, category: 'shop', by: s.name })!
+      post(db, { requestId: `tax:consumption:${requestId}`, from: studentRef(s.studentId), to: { kind: 'treasury' }, amount: taxPaid, reason: `소비세 ${taxPct}%: ${item.name}`, category: 'tax', by: '자동' })
       if (item.stock !== null) item.stock -= 1
-      const inv = { id: newId(), studentId: s.studentId, itemId: item.id, name: item.name, icon: item.icon, kind: item.kind, price: item.price, boughtAt: now() }
+      const inv = { id: purchase.id, studentId: s.studentId, itemId: item.id, name: item.name, icon: item.icon, kind: item.kind, price: item.price, taxPaid, boughtAt: purchase.at }
       db.inventory.push(inv)
       return inv
     })
@@ -932,12 +1007,14 @@ export class MockRepository implements DataRepository {
       stocks: structuredClone(this.db.stocks),
       holdings: s.role === 'student' ? structuredClone(this.db.holdings[s.studentId] ?? []) : undefined,
       feePct: this.db.policies['fee.stockSell'],
+      tradeTaxPct: extraTaxRate(this.db, 'tax.stockSale'),
     }
   }
 
   async trade(requestId: string, stockId: string, side: 'buy' | 'sell', qty: number) {
     await delay()
     const s = this.requireStudent()
+    await this.settleMonthlyTaxes()
     if (isDuplicate(this.db, requestId)) return
     if (!Number.isInteger(qty) || qty < 1 || qty > 1000) throw new DataError('invalid', '수량은 1~1000주예요.')
     this.mutate((db) => {
@@ -959,8 +1036,12 @@ export class MockRepository implements DataRepository {
       } else {
         if (!h || h.qty < qty) throw new DataError('invalid', '가진 주식보다 많이 팔 수 없어요.')
         const fee = Math.floor((amount * db.policies['fee.stockSell']) / 100)
+        const taxPct = extraTaxRate(db, 'tax.stockSale')
+        const tax = Math.floor(amount * taxPct / 100)
+        if (fee + tax > amount) this.requireSpend(db, s.studentId, fee + tax - amount)
         post(db, { requestId, from: { kind: 'market' }, to: me, amount, reason: `매도: ${stock.name} ${qty}주 × ${stock.price.toLocaleString('ko-KR')}원`, category: 'stock', by: s.name })
         post(db, { from: me, to: { kind: 'treasury' }, amount: fee, reason: `매도 수수료 ${db.policies['fee.stockSell']}%`, category: 'fee', by: '자동' })
+        post(db, { requestId: `tax:stock-sale:${requestId}`, from: me, to: { kind: 'treasury' }, amount: tax, reason: `주식 거래세 ${taxPct}%: ${stock.name}`, category: 'tax', by: '자동' })
         h.qty -= qty
         if (h.qty === 0) db.holdings[s.studentId] = list.filter((x) => x !== h)
       }
@@ -1008,6 +1089,12 @@ export class MockRepository implements DataRepository {
     if (next.treasuryRatio < 1) throw new DataError('invalid', '국고 비율은 1 이상이에요.')
     if (!Number.isInteger(next.treasuryBase) || next.treasuryBase < 0) throw new DataError('invalid', '국고 기본금은 0 이상의 정수예요.')
     if (!/^\d{2}$/.test(next.loginPrefix)) throw new DataError('invalid', '아이디 앞자리는 숫자 두 자리예요 (예: 27).')
+    for (const key of EXTRA_TAX_KEYS) {
+      if (next.extraTaxEnabled[key] && !this.db.settings.extraTaxEnabled[key] &&
+        (!next.unlocks.extraTaxes || !hasExtraTaxLaw(this.db.laws, key))) {
+        throw new DataError('invalid', `${POLICY_DEFS[key].label}를 켜려면 세금 기능을 해금하고 관련 법을 공포해야 해요.`)
+      }
+    }
 
     return this.mutate((db) => {
       // 기본금을 바꾸면 차이만큼 원장에 남긴다 (원장은 고치지 않고 더하기만)
@@ -1037,6 +1124,20 @@ export class MockRepository implements DataRepository {
     return { ...this.db.policies }
   }
 
+  async getExtraTaxes(): Promise<ExtraTaxView | null> {
+    await delay()
+    const session = this.requireSession()
+    if (!this.db.settings.unlocks.extraTaxes) return null
+    await this.settleMonthlyTaxes()
+    const month = subsidyMonth()
+    const rates = Object.fromEntries(EXTRA_TAX_KEYS.map((key) => [key, extraTaxRate(this.db, key)])) as Record<ExtraTaxKey, number>
+    const runs = this.db.monthlyTaxRuns.filter((run) => run.month === month).map((run) => ({
+      ...run,
+      skipped: session.role === 'teacher' ? run.skipped.map((id) => this.db.students.find((student) => student.id === id)?.name ?? '학생') : [],
+    }))
+    return { month, monthlyDay: this.db.policies['tax.monthlyDay'], rates, runs }
+  }
+
   async setPolicies(patch: Partial<Record<PolicyKey, number>>) {
     await delay()
     this.requireTeacher()
@@ -1064,6 +1165,7 @@ export class MockRepository implements DataRepository {
           }
         }
       }
+      this.validateRemovalRatio(db.policies)
       return { ...db.policies } as Policies
     })
   }
@@ -1131,6 +1233,31 @@ export class MockRepository implements DataRepository {
     return db.students.filter((st) => !st.noVote && !pres.has(st.id)).map((st) => st.id)
   }
 
+  private removalTargets(db: MockDb): RemovalTarget[] {
+    if (!db.settings.unlocks.impeachment) return []
+    return db.assignments.flatMap((assignment) => {
+      if (assignment.endedAt) return []
+      const position = db.positions.find((p) => p.id === assignment.positionId)
+      if (!position || position.isDuty) return []
+      return [{
+        assignmentId: assignment.id, studentId: assignment.studentId, positionName: position.name,
+        kind: position.id === 'president' || position.permissions.includes('law.promulgate') ? 'impeachment' : 'noConfidence',
+      }]
+    })
+  }
+
+  private requireRemovalUnlocked(db: MockDb, change: Bill['change']) {
+    if (change.kind === 'removeOfficial' && !db.settings.unlocks.impeachment) {
+      throw new DataError('forbidden', '탄핵·불신임은 아직 해금되지 않았어요.')
+    }
+  }
+
+  private validateRemovalRatio(policies: Policies) {
+    if (policies['vote.removalNumerator'] > policies['vote.removalDenominator']) {
+      throw new DataError('invalid', '탄핵·불신임 기준의 분자는 분모보다 클 수 없어요.')
+    }
+  }
+
   private partyOf(db: MockDb, studentId: string) {
     return db.parties.find((p) => p.members.includes(studentId))
   }
@@ -1188,6 +1315,12 @@ export class MockRepository implements DataRepository {
       }
     } else if (c.kind === 'policy') {
       const before = db.policies[c.key]
+      if ((c.key === 'vote.removalNumerator' && c.to > db.policies['vote.removalDenominator']) ||
+        (c.key === 'vote.removalDenominator' && c.to < db.policies['vote.removalNumerator'])) {
+        b.status = 'returned'
+        b.returnReason = '공포 시점의 탄핵·불신임 기준에서 분자가 분모보다 커요.'
+        return
+      }
       db.policies[c.key] = c.to
       for (const law of db.laws) {
         if (law.articles.some((a) => a.text.includes(`{${c.key}}`))) {
@@ -1206,9 +1339,13 @@ export class MockRepository implements DataRepository {
     const me = s?.role === 'student' ? s.studentId : undefined
     const myParty = me ? this.partyOf(db, me) : undefined
     const myLine = myParty ? partyLines.find((l) => l.partyId === myParty.id)?.choice : undefined
+    const removal = b.change.kind === 'removeOfficial' ? b.change.target : undefined
+    const privateReason = removal && s?.role !== 'teacher' && me !== removal.studentId
     return {
       ...structuredClone(rest),
-      votes: open ? undefined : { ...votes },
+      reason: privateReason ? '' : rest.reason,
+      returnReason: privateReason ? undefined : rest.returnReason,
+      votes: open || removal ? undefined : { ...votes },
       myVote: me ? votes[me] : undefined,
       votedCount: Object.keys(votes).length,
       partyLines: partyLines.map((l) => ({
@@ -1231,10 +1368,11 @@ export class MockRepository implements DataRepository {
     return {
       sessions: structuredClone(db.sessions),
       current: current && structuredClone(current),
-      bills: [...db.bills].sort((a, b) => b.no - a.no).map((b) => this.billView(db, b, s)),
+      bills: db.bills.filter((b) => db.settings.unlocks.impeachment || b.change.kind !== 'removeOfficial').sort((a, b) => b.no - a.no).map((b) => this.billView(db, b, s)),
       parties: structuredClone(db.parties),
       voters: this.voterIds(db),
       presidentIds: this.presidentIds(db),
+      removalTargets: this.removalTargets(db),
       myParty: party && {
         party: structuredClone(party),
         isLeader: party.leaderId === me,
@@ -1248,7 +1386,9 @@ export class MockRepository implements DataRepository {
     this.requirePermission('session.run')
     const t = title.trim()
     if (!t) throw new DataError('invalid', '회기 이름을 적어 주세요.')
-    if (this.db.bills.some((b) => b.status === 'voting')) throw new DataError('invalid', '표결 중인 법안을 먼저 마감하세요.')
+    if (this.db.bills.some((b) => b.status === 'voting' && (this.db.settings.unlocks.impeachment || b.change.kind !== 'removeOfficial'))) {
+      throw new DataError('invalid', '표결 중인 법안을 먼저 마감하세요.')
+    }
     this.mutate((db) => {
       const at = now()
       const prev = this.currentSession(db)
@@ -1280,12 +1420,13 @@ export class MockRepository implements DataRepository {
     if (!current) throw new DataError('invalid', '열린 회기가 없어요.')
     if (this.presidentIds(db).includes(s.studentId)) throw new DataError('forbidden', '대통령은 회의 진행자라 발의하지 않아요.')
     if (!this.voterIds(db).includes(s.studentId)) throw new DataError('forbidden', '투표권이 있는 의원만 발의할 수 있어요.')
-    const title = input.title.trim()
+    let title = input.title.trim()
     const reason = input.reason.trim()
-    if (!title || !reason) throw new DataError('invalid', '법안 이름과 제안 이유를 적어 주세요.')
+    if (!reason || (input.change.kind !== 'removeOfficial' && !title)) throw new DataError('invalid', '법안 이름과 제안 이유를 적어 주세요.')
 
     // 내용 확인 + 바뀌기 전 모습 채우기
     const c = structuredClone(input.change)
+    this.requireRemovalUnlocked(db, c)
     let constitutional = false
     const lawOf = (id: string) => {
       const law = db.laws.find((l) => l.id === id)
@@ -1313,19 +1454,37 @@ export class MockRepository implements DataRepository {
     } else if (c.kind === 'policy') {
       const def = POLICY_DEFS[c.key]
       if (!def) throw new DataError('invalid', '정책 값을 골라 주세요.')
+      if (c.key.startsWith('vote.removal') && !db.settings.unlocks.impeachment) throw new DataError('forbidden', '탄핵·불신임은 아직 해금되지 않았어요.')
+      if (c.key.startsWith('tax.') && c.key !== 'tax.income' && !db.laws.some((law) => law.articles.some((article) => article.text.includes(`{${c.key}}`)))) {
+        throw new DataError('invalid', '관련 세법을 먼저 공포해 주세요.')
+      }
       if (!Number.isInteger(c.to) || c.to < def.min || c.to > def.max) throw new DataError('invalid', `${def.label}은(는) ${def.min}~${def.max} 사이 정수예요.`)
       if (c.to === db.policies[c.key]) throw new DataError('invalid', '지금 값과 같아요.')
+      this.validateRemovalRatio({ ...db.policies, [c.key]: c.to })
       c.from = db.policies[c.key]
     } else if (c.kind === 'budget') {
       if (!this.permissionsOf(s.studentId).includes('treasury.manage')) throw new DataError('forbidden', '예산안은 은행 총재가 제출해요.')
       c.items = c.items.map((it) => ({ name: it.name.trim(), amount: it.amount })).filter((it) => it.name)
       if (c.items.length === 0 || c.items.some((it) => !isWholeWon(it.amount))) throw new DataError('invalid', '항목 이름과 금액(원)을 확인해 주세요.')
       c.total = c.items.reduce((sum, it) => sum + it.amount, 0)
+    } else if (c.kind === 'removeOfficial') {
+      const target = this.removalTargets(db).find((option) => option.assignmentId === c.target.assignmentId)
+      if (!target) throw new DataError('invalid', '현재 임기 중인 대통령이나 임명직을 골라 주세요.')
+      if (target.studentId === s.studentId) throw new DataError('forbidden', '본인 직책에 대한 안건은 발의할 수 없어요.')
+      if (db.bills.some((b) => b.change.kind === 'removeOfficial' && b.change.target.assignmentId === target.assignmentId &&
+        ['gathering', 'tabled', 'voting', 'passed'].includes(b.status))) {
+        throw new DataError('invalid', '이 임기에 대해 처리 중인 안건이 있어요.')
+      }
+      c.target = target
+      title = `${target.positionName} ${REMOVAL_LABEL[target.kind]}안`
     }
 
     // 발의 요건 (D-017): 당대표 혼자 / 당원은 당대표 동의 포함 N명 / 무소속은 본인 포함 N명. 예산안은 은행 총재 혼자
-    const party = this.partyOf(db, s.studentId)
+    const targetId = c.kind === 'removeOfficial' ? c.target.studentId : undefined
+    const affiliation = this.partyOf(db, s.studentId)
+    const party = affiliation?.leaderId === targetId ? undefined : affiliation
     const voters = new Set(this.voterIds(db))
+    if (targetId) voters.delete(targetId)
     let cosignerIds = [...new Set(input.cosignerIds)].filter((id) => id !== s.studentId)
     let ready = false
     if (c.kind === 'budget' || party?.leaderId === s.studentId) {
@@ -1370,7 +1529,8 @@ export class MockRepository implements DataRepository {
   /** 공동발의가 다 모였는지 */
   private cosignReady(db: MockDb, b: Bill) {
     const agreed = b.cosigners.filter((c) => c.status === 'agreed').map((c) => c.studentId)
-    const party = this.partyOf(db, b.proposerId)
+    const affiliation = this.partyOf(db, b.proposerId)
+    const party = b.change.kind === 'removeOfficial' && affiliation?.leaderId === b.change.target.studentId ? undefined : affiliation
     if (party) return agreed.includes(party.leaderId) && agreed.length + 1 >= db.policies['bill.partyMembers']
     return agreed.length + 1 >= db.policies['bill.independents']
   }
@@ -1380,6 +1540,7 @@ export class MockRepository implements DataRepository {
     const s = this.requireStudent()
     this.mutate((db) => {
       const b = this.findBill(db, billId)
+      this.requireRemovalUnlocked(db, b.change)
       const c = b.cosigners.find((x) => x.studentId === s.studentId)
       if (!c || b.status !== 'gathering') throw new DataError('invalid', '동의할 수 있는 법안이 아니에요.')
       c.status = agree ? 'agreed' : 'declined'
@@ -1392,6 +1553,7 @@ export class MockRepository implements DataRepository {
     const s = this.requireSession()
     this.mutate((db) => {
       const b = this.findBill(db, billId)
+      this.requireRemovalUnlocked(db, b.change)
       if (s.role === 'student' && b.proposerId !== s.studentId) throw new DataError('forbidden', '발의한 사람만 철회할 수 있어요.')
       if (b.status !== 'gathering' && b.status !== 'tabled') throw new DataError('invalid', '표결 전에만 철회할 수 있어요.')
       b.status = 'withdrawn'
@@ -1400,10 +1562,22 @@ export class MockRepository implements DataRepository {
 
   async startVote(billId: string) {
     await delay()
-    this.requirePermission('session.run')
+    const s = this.requirePermission('session.run')
     this.mutate((db) => {
       const b = this.findBill(db, billId)
+      this.requireRemovalUnlocked(db, b.change)
       if (b.status !== 'tabled') throw new DataError('invalid', '안건으로 올라온 법안만 표결할 수 있어요.')
+      if (b.change.kind === 'removeOfficial') {
+        const { assignmentId, studentId } = b.change.target
+        if (s.role === 'student' && s.studentId === studentId) throw new DataError('forbidden', '대상 학생은 표결을 진행할 수 없어요.')
+        if (!db.assignments.some((assignment) => assignment.id === assignmentId && !assignment.endedAt)) {
+          throw new DataError('invalid', '이미 끝난 임기에 대한 안건이에요.')
+        }
+        b.removalVote = {
+          voters: this.voterIds(db).filter((id) => id !== studentId),
+          numerator: db.policies['vote.removalNumerator'], denominator: db.policies['vote.removalDenominator'],
+        }
+      }
       b.status = 'voting'
     })
   }
@@ -1413,8 +1587,9 @@ export class MockRepository implements DataRepository {
     const s = this.requireStudent()
     this.mutate((db) => {
       const b = this.findBill(db, billId)
+      this.requireRemovalUnlocked(db, b.change)
       if (b.status !== 'voting') throw new DataError('invalid', '지금은 표결 중이 아니에요.')
-      if (!this.voterIds(db).includes(s.studentId)) throw new DataError('forbidden', '투표권이 없어요.')
+      if (!(b.removalVote?.voters ?? this.voterIds(db)).includes(s.studentId)) throw new DataError('forbidden', '이 안건에는 투표권이 없어요.')
       const party = this.partyOf(db, s.studentId)
       const line = party && b.partyLines.find((l) => l.partyId === party.id)
       if (line && line.choice !== choice) throw new DataError('invalid', `${party.name} 당론(${VOTE_LABEL[line.choice]})에 따라야 해요.`)
@@ -1427,6 +1602,7 @@ export class MockRepository implements DataRepository {
     const s = this.requireStudent()
     this.mutate((db) => {
       const b = this.findBill(db, billId)
+      if (b.change.kind === 'removeOfficial') throw new DataError('forbidden', '탄핵·불신임 안건에는 당론을 적용하지 않아요.')
       const party = this.partyOf(db, s.studentId)
       if (!party || party.leaderId !== s.studentId) throw new DataError('forbidden', '당대표만 당론을 채택할 수 있어요.')
       if (b.status !== 'voting') throw new DataError('invalid', '표결 중인 법안에만 당론을 정할 수 있어요.')
@@ -1441,22 +1617,29 @@ export class MockRepository implements DataRepository {
 
   async closeVote(billId: string) {
     await delay()
-    this.requirePermission('session.run')
+    const s = this.requirePermission('session.run')
     return this.mutate((db) => {
       const b = this.findBill(db, billId)
+      this.requireRemovalUnlocked(db, b.change)
       if (b.status !== 'voting') throw new DataError('invalid', '표결 중인 법안이 아니에요.')
-      const voters = this.voterIds(db)
+      if (b.change.kind === 'removeOfficial' && s.role === 'student' && b.change.target.studentId === s.studentId) {
+        throw new DataError('forbidden', '대상 학생은 표결을 마감할 수 없어요.')
+      }
+      const removal = b.removalVote
+      const voters = removal?.voters ?? this.voterIds(db)
       const count = (c: VoteChoice) => voters.filter((v) => b.votes[v] === c).length
       const yes = count('yes')
       const no = count('no')
       const abstain = count('abstain')
-      const passRate = b.constitutional ? 100 : db.policies['vote.passRate']
+      const passRate = removal ? (removal.numerator / removal.denominator) * 100 : b.constitutional ? 100 : db.policies['vote.passRate']
+      const requiredRemovalVotes = removal ? Math.ceil(voters.length * removal.numerator / removal.denominator) : undefined
       const present = yes + no + abstain
       // 헌법은 재적 전원 찬성, 법률은 출석 대비 가결 기준 — D-015
-      const passed = b.constitutional ? voters.length > 0 && yes === voters.length : present > 0 && yes * 100 >= passRate * present
-      b.result = { yes, no, abstain, eligible: voters.length, passRate, passed, closedAt: now() }
+      const passed = requiredRemovalVotes !== undefined ? voters.length > 0 && yes >= requiredRemovalVotes :
+        b.constitutional ? voters.length > 0 && yes === voters.length : present > 0 && yes * 100 >= passRate * present
+      b.result = { yes, no, abstain, eligible: voters.length, passRate, requiredRemovalVotes, passed, closedAt: now() }
       b.status = passed ? 'passed' : 'failed'
-      return structuredClone(b)
+      return this.billView(db, b, s)
     })
   }
 
@@ -1465,8 +1648,17 @@ export class MockRepository implements DataRepository {
     this.requireTeacher()
     this.mutate((db) => {
       const b = this.findBill(db, billId)
+      this.requireRemovalUnlocked(db, b.change)
       if (b.status !== 'passed' || b.change.kind === 'budget') throw new DataError('invalid', '가결된 법안만 허가·반려할 수 있어요.')
-      if (ok) {
+      if (ok && b.change.kind === 'removeOfficial') {
+        const { assignmentId } = b.change.target
+        const assignment = db.assignments.find((entry) => entry.id === assignmentId && !entry.endedAt)
+        if (!assignment) throw new DataError('invalid', '이미 끝난 임기예요.')
+        const at = now()
+        assignment.endedAt = at
+        b.status = 'officeEnded'
+        b.executedAt = at
+      } else if (ok) {
         b.status = 'approved'
         b.approvedAt = now()
         b.dueAt = new Date(Date.now() + db.policies['promulgation.days'] * 86_400_000).toISOString()
@@ -1484,6 +1676,7 @@ export class MockRepository implements DataRepository {
     this.mutate((db) => {
       const b = this.findBill(db, billId)
       if (b.status !== 'approved') throw new DataError('invalid', '교사 허가를 받은 법안만 공포할 수 있어요.')
+      if (b.change.kind === 'policy') this.validateRemovalRatio({ ...db.policies, [b.change.key]: b.change.to })
       this.applyBill(db, b, s.role === 'teacher' ? '교사 (비상 공포)' : `대통령 ${s.name}`)
     })
   }
@@ -1516,6 +1709,69 @@ export class MockRepository implements DataRepository {
   }
 
   // ── 정당
+  async getPartyFunding() {
+    await delay()
+    this.requireSession()
+    const db = this.db
+    const month = subsidyMonth()
+    const parties: Record<string, PartyFunding> = Object.fromEntries(db.parties.map((party) => {
+      const account = partyRef(party.id)
+      const grants = db.ledger.filter((entry) => entry.category === 'subsidy' && entry.from.kind === 'treasury' && sameAccount(entry.to, account))
+      return [party.id, {
+        balance: balanceOf(db.ledger, account),
+        amountThisMonth: subsidyAmount(db, party),
+        paidThisMonth: grants.some((entry) => entry.requestId === subsidyKey(party.id, month)),
+        recentGrants: latestFirst(grants, 3).map(({ id, at, amount }) => ({ id, at, amount })),
+      }]
+    }))
+    return { month, base: db.policies['party.subsidyBase'], perMember: db.policies['party.subsidyPerMember'], parties }
+  }
+
+  async grantPartySubsidy(partyId: string, month: string) {
+    await delay()
+    await navigator.locks.request(DB_KEY, () => {
+      this.db = this.load()
+      const s = this.requirePermission('treasury.manage')
+      if (month !== subsidyMonth()) throw new DataError('invalid', '지급 월이 바뀌었어요. 정당 화면을 새로 열어 주세요.')
+      this.mutate((db) => {
+        const party = db.parties.find((p) => p.id === partyId)
+        if (!party) throw new DataError('invalid', '정당을 찾을 수 없어요.')
+        const requestId = subsidyKey(partyId, month)
+        if (isDuplicate(db, requestId)) return
+        const amount = subsidyAmount(db, party)
+        if (!isWholeWon(amount)) throw new DataError('invalid', '이번 달 지급할 보조금이 없어요.')
+        if (treasuryBalance(db) < amount) throw new DataError('invalid', '국고 잔액이 부족해요.')
+        post(db, { from: { kind: 'treasury' }, to: partyRef(partyId), amount, reason: `${party.name} ${month} 보조금`, category: 'subsidy', by: this.actorName(s), requestId })
+      })
+    })
+  }
+
+  async distributePartySubsidy(partyId: string, requestId: string) {
+    await delay()
+    await navigator.locks.request(DB_KEY, () => {
+      this.db = this.load()
+      const s = this.requireSession()
+      this.mutate((db) => {
+        const party = db.parties.find((p) => p.id === partyId)
+        if (!party) throw new DataError('invalid', '정당을 찾을 수 없어요.')
+        if (s.role === 'student' && s.studentId !== party.leaderId) throw new DataError('forbidden', '당대표나 선생님만 분배할 수 있어요.')
+        const key = `subsidy:distribute:${partyId}:${requestId}`
+        if (isDuplicate(db, `${key}:0`)) return
+        const from = partyRef(partyId)
+        const balance = balanceOf(db.ledger, from)
+        if (balance <= 0) throw new DataError('invalid', '분배할 보조금이 없어요.')
+        const members = currentPartyMembers(db, party).sort((a, b) => a.number - b.number)
+        if (members.length === 0) throw new DataError('invalid', '지급할 당원이 없어요.')
+        const share = Math.floor(balance / members.length)
+        const remainder = balance % members.length
+        members.forEach((member, index) => {
+          const amount = share + (index < remainder ? 1 : 0)
+          post(db, { from, to: studentRef(member.id), amount, reason: `${party.name} 보조금 분배`, category: 'subsidy', by: this.actorName(s), requestId: `${key}:${index}` })
+        })
+      })
+    })
+  }
+
   async saveParty(p: { id?: string; name: string; color: string; leaderId: string }) {
     await delay()
     this.requireTeacher()
@@ -1540,9 +1796,17 @@ export class MockRepository implements DataRepository {
 
   async deleteParty(partyId: string) {
     await delay()
-    this.requireTeacher()
-    this.mutate((db) => {
-      db.parties = db.parties.filter((p) => p.id !== partyId)
+    await navigator.locks.request(DB_KEY, () => {
+      this.db = this.load()
+      const s = this.requireTeacher()
+      this.mutate((db) => {
+        const party = db.parties.find((p) => p.id === partyId)
+        if (!party) return
+        const from = partyRef(partyId)
+        const amount = balanceOf(db.ledger, from)
+        if (amount > 0) post(db, { from, to: { kind: 'treasury' }, amount, reason: `${party.name} 해산으로 보조금 반환`, category: 'subsidy', by: this.actorName(s) })
+        db.parties = db.parties.filter((p) => p.id !== partyId)
+      })
     })
   }
 
@@ -2048,15 +2312,14 @@ export class MockRepository implements DataRepository {
   async importData(json: string) {
     await delay()
     this.requireTeacher()
-    let parsed: MockDb
+    let data: Parameters<typeof upgradeDb>[0]
     try {
-      parsed = JSON.parse(json) as MockDb
+      data = JSON.parse(json)
     } catch {
       throw new DataError('invalid', '파일을 읽을 수 없어요. 내보내기로 만든 파일인지 확인하세요.')
     }
-    if (parsed.version !== DB_VERSION || !Array.isArray(parsed.students) || !Array.isArray(parsed.ledger)) {
-      throw new DataError('invalid', '학민 2027 데이터 파일이 아니에요.')
-    }
+    const parsed = upgradeDb(data)
+    if (!parsed) throw new DataError('invalid', '학민 2027 데이터 파일이 아니에요.')
     this.mutate((db) => Object.assign(db, parsed))
   }
 

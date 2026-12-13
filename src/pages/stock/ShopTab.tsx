@@ -13,19 +13,20 @@ import { useToast } from '../../lib/useToast'
 export function ShopTab() {
   const { isTeacher, studentId } = usePermissions()
   const { state, reload } = useData(async () => {
-    const [items, inventory] = await Promise.all([repo.listShopItems(), studentId ? repo.listMyInventory() : Promise.resolve([] as InventoryItem[])])
-    return { items, inventory }
+    const [items, inventory, taxes] = await Promise.all([repo.listShopItems(), studentId ? repo.listMyInventory() : Promise.resolve([] as InventoryItem[]), repo.getExtraTaxes()])
+    return { items, inventory, taxRate: taxes?.rates['tax.consumption'] ?? 0 }
   }, [studentId])
   const [buying, setBuying] = useState<ShopItem | null>(null)
   const [editing, setEditing] = useState<(Omit<ShopItem, 'id'> & { id?: string }) | null>(null)
   const [used, setUsed] = useState<InventoryItem | null>(null)
+  const [purchased, setPurchased] = useState<InventoryItem | null>(null)
   const toast = useToast()
   const { run, error } = useAction()
 
   return (
     <>
       <DataView state={state} onRetry={reload}>
-        {({ items, inventory }) => (
+        {({ items, inventory, taxRate }) => (
           <div className="space-y-5">
             <section className="card p-5">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -114,9 +115,11 @@ export function ShopTab() {
             {buying && (
               <BuyModal
                 item={buying}
+                taxRate={taxRate}
                 onClose={() => setBuying(null)}
-                onDone={() => {
+                onDone={(receipt) => {
                   setBuying(null)
+                  setPurchased(receipt)
                   toast.show('보관함에 넣었어요')
                   reload()
                 }}
@@ -146,20 +149,35 @@ export function ShopTab() {
           </div>
         )}
       </DataView>
+      {purchased && (
+        <Modal title="구매 영수증" onClose={() => setPurchased(null)}>
+          <Receipt name={purchased.name} price={purchased.price} tax={purchased.taxPaid ?? 0} />
+        </Modal>
+      )}
       <Toast text={toast.text} />
     </>
   )
 }
 
-function BuyModal({ item, onClose, onDone }: { item: ShopItem; onClose: () => void; onDone: () => void }) {
+function Receipt({ name, price, tax }: { name: string; price: number; tax: number }) {
+  return (
+    <div className="space-y-1 text-sm">
+      <p className="font-black">{name}</p>
+      <p>상품 금액 {won(price)}</p>
+      {tax > 0 && <p>소비세 {won(tax)}</p>}
+      <p className="border-t border-stock-line pt-2 text-base font-black text-brand-d">합계 {won(price + tax)}</p>
+    </div>
+  )
+}
+
+function BuyModal({ item, taxRate, onClose, onDone }: { item: ShopItem; taxRate: number; onClose: () => void; onDone: (receipt: InventoryItem) => void }) {
   const [requestId] = useState(() => crypto.randomUUID())
   const { run, busy, error } = useAction()
   return (
     <Modal title="구매 확인" onClose={onClose}>
       <div className="space-y-3 text-center">
         <p className="text-5xl">{item.icon}</p>
-        <p className="text-lg font-black">{item.name}</p>
-        <p className="text-2xl font-black text-brand-d">{won(item.price)}</p>
+        <Receipt name={item.name} price={item.price} tax={Math.floor(item.price * taxRate / 100)} />
         <ErrorText>{error}</ErrorText>
         <button className="btn w-full bg-brand py-3 text-white" disabled={busy} onClick={() => run(() => repo.buyItem(requestId, item.id), onDone)}>
           {busy ? '결제 중…' : '사기'}

@@ -14,6 +14,7 @@ import type {
   InventoryItem,
   Law,
   LedgerTransaction,
+  MonthlyTaxRun,
   LottoRound,
   MarketState,
   Position,
@@ -38,7 +39,7 @@ export const MOCK_STUDENT_PASSWORD = 'hakmin1'
 export const MOCK_TEACHER = { email: 'teacher@hakmin.test', password: 'teacher1', name: '담임 선생님' }
 export const DEFAULT_PIN = '0000'
 
-export const DB_VERSION = 6
+export const DB_VERSION = 9
 
 /** 가짜 데이터 저장소 전체 모양. localStorage에 통째로 저장한다. */
 export interface MockDb {
@@ -63,6 +64,7 @@ export interface MockDb {
   market: MarketState
   payrollRuns: { id: string; periodStart: string; periodEnd: string; paidAt: string; lines: PayrollLine[] }[]
   economy: { lastInterestAt?: string }
+  monthlyTaxRuns: MonthlyTaxRun[]
   // 4단계
   parties: Party[]
   sessions: AssemblySession[]
@@ -137,6 +139,7 @@ const seedSettings = (): TeacherSettings => ({
     { fromLevel: 30, multiplier: 4 },
   ],
   unlocks: { impeachment: false, veto: false, extraTaxes: false },
+  extraTaxEnabled: {},
   yearStart: ymd(daysAgo(45)),
   paidLotto: false,
 })
@@ -241,6 +244,12 @@ const rev = (summary: string) => [{ at: iso(45), by: '교사', summary }]
  * 헌법은 제헌국회(오프라인) 후 교사가 입력한다. 아래는 자리만 잡아 둔 예시다.
  * 일반 법률은 교사 템플릿: 학생들이 읽고 검토·수정한다. 일부러 허점을 둔다.
  */
+export const partySubsidyArticle: Law['articles'][number] = {
+  id: 'as-party-subsidy',
+  title: '제4조 (정당 보조금)',
+  text: '국고는 매월 한 번 정당마다 기본 {party.subsidyBase}에 당원 한 명당 {party.subsidyPerMember}을 더한 보조금을 정당 계정에 지급한다. 보조금은 현재 당원에게 균등하게 분배한다.',
+}
+
 const seedLaws = (): Law[] => [
   {
     id: 'constitution',
@@ -262,6 +271,7 @@ const seedLaws = (): Law[] => [
       { id: 'as1', title: '제1조 (가결)', text: '법률안은 출석 의원의 {vote.passRate} 이상이 찬성하면 가결된다.' },
       { id: 'as2', title: '제2조 (발의)', text: '정당 대표는 혼자 발의할 수 있다. 정당 소속 의원은 {bill.partyMembers}이 모이고 정당 대표가 동의하면 발의할 수 있다. 무소속 의원은 본인을 포함해 {bill.independents}이 모이면 발의할 수 있다.' },
       { id: 'as3', title: '제3조 (공포)', text: '대통령은 교사의 허가를 받은 법률을 {promulgation.days} 안에 공포한다. 기한이 지나면 자동으로 공포된다.' },
+      { ...partySubsidyArticle },
     ],
     teacherNote: '허점: 회기 중 같은 법안을 다시 올리는 것을 막는 조항이 없음.',
     revisions: rev('교사 템플릿'),
@@ -336,6 +346,7 @@ export function createSeedDb(): MockDb {
     market: seedMarket(),
     payrollRuns: [],
     economy: {},
+    monthlyTaxRuns: [],
     ...seedGov(),
     ...seedGrowth(),
   })

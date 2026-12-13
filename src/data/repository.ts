@@ -7,8 +7,10 @@ import type {
   Talent,
   AssemblyView,
   Bill,
+  BillView,
   Complaint,
   ExecutiveOrder,
+  ExtraTaxView,
   Poll,
   ProposeBillInput,
   Violation,
@@ -31,6 +33,7 @@ import type {
   Law,
   LedgerTransaction,
   MyAccount,
+  PartyFunding,
   Permission,
   Position,
   PositionAssignment,
@@ -95,6 +98,7 @@ export interface DataRepository {
   getPolicies(): Promise<Policies>
   /** 학기 초 템플릿 조정용. 학기 중에는 개정 법안(4단계)으로 바꾼다 */
   setPolicies(patch: Partial<Record<PolicyKey, number>>): Promise<Policies>
+  getExtraTaxes(): Promise<ExtraTaxView | null>
   listLaws(): Promise<Law[]>
   saveLaw(law: Omit<Law, 'revisions'>, summary: string): Promise<Law>
   deleteLaw(id: string): Promise<void>
@@ -159,7 +163,7 @@ export interface DataRepository {
   startVote(billId: string): Promise<void>
   castVote(billId: string, choice: VoteChoice): Promise<void>
   adoptPartyLine(billId: string, choice: VoteChoice): Promise<void>
-  closeVote(billId: string): Promise<Bill>
+  closeVote(billId: string): Promise<BillView>
   /** 교사(헌법재판관): 허가 또는 사유를 적어 반려 */
   reviewBill(billId: string, ok: boolean, reason?: string): Promise<void>
   promulgateBill(billId: string): Promise<void>
@@ -168,6 +172,9 @@ export interface DataRepository {
   executeBudget(requestId: string, billId: string): Promise<void>
 
   // 정당 (D-017, D-020)
+  getPartyFunding(): Promise<{ month: string; base: number; perMember: number; parties: Record<string, PartyFunding> }>
+  grantPartySubsidy(partyId: string, month: string): Promise<void>
+  distributePartySubsidy(partyId: string, requestId: string): Promise<void>
   saveParty(p: { id?: string; name: string; color: string; leaderId: string }): Promise<void>
   deleteParty(partyId: string): Promise<void>
   requestJoinParty(partyId: string): Promise<void>

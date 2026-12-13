@@ -2,12 +2,13 @@
  * 학민증권 규칙 (가짜 데이터용). Supabase에서는 같은 규칙을 RPC·예약 작업으로 옮긴다.
  * 모든 함수는 MockDb 초안(draft)을 직접 고친다. 호출하는 쪽이 저장한다.
  */
-import { POLICY_DEFS } from '../policies'
-import type { AccountRef, LedgerTransaction, MarketState, PayrollLine, PayrollPreview, Stock } from '../types'
+import { POLICY_DEFS, hasExtraTaxLaw, type ExtraTaxKey } from '../policies'
+import type { AccountRef, LedgerTransaction, MarketState, MonthlyTaxRun, PayrollLine, PayrollPreview, Stock } from '../types'
 import type { MockDb } from './seed'
 
 // ── 날짜 (로컬 날짜 YYYY-MM-DD)
 export const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+export const seoulDate = (date = new Date()) => date.toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' })
 export const parseYmd = (s: string) => {
   const [y, m, d] = s.split('-').map(Number)
   return new Date(y, m - 1, d)
@@ -26,8 +27,11 @@ export const newId = () => crypto.randomUUID()
 export const nowIso = () => new Date().toISOString()
 
 // ── 원장
-export const sameAccount = (a: AccountRef, b: AccountRef) =>
-  a.kind === b.kind && (a.kind !== 'student' || (b.kind === 'student' && a.studentId === b.studentId))
+export function sameAccount(a: AccountRef, b: AccountRef) {
+  if (a.kind === 'student') return b.kind === 'student' && a.studentId === b.studentId
+  if (a.kind === 'party') return b.kind === 'party' && a.partyId === b.partyId
+  return a.kind === b.kind
+}
 
 export function balanceOf(ledger: LedgerTransaction[], account: AccountRef) {
   let sum = 0
@@ -83,6 +87,44 @@ export function enforceArrears(db: MockDb, studentId: string) {
 }
 
 export const inArrears = (db: MockDb, studentId: string) => studentBalance(db, studentId) < 0
+
+// ── 추가 세금 (D-021)
+export function extraTaxRate(db: MockDb, key: ExtraTaxKey) {
+  return db.settings.unlocks.extraTaxes && db.settings.extraTaxEnabled[key] && hasExtraTaxLaw(db.laws, key) ? db.policies[key] : 0
+}
+
+export function dueMonthlyTaxes(db: MockDb, today: string) {
+  const month = today.slice(0, 7)
+  if (Number(today.slice(8)) < db.policies['tax.monthlyDay']) return []
+  return (['tax.holdings', 'tax.flat'] as const).filter((key) =>
+    extraTaxRate(db, key) > 0 && !db.monthlyTaxRuns.some((run) => run.key === key && run.month === month),
+  )
+}
+
+export function collectMonthlyTaxes(db: MockDb, today: string) {
+  const month = today.slice(0, 7)
+  for (const key of dueMonthlyTaxes(db, today)) {
+    const rate = extraTaxRate(db, key)
+    const result: MonthlyTaxRun = { key, month, collected: 0, paidCount: 0, skipped: [] }
+    for (const student of db.students) {
+      const balance = studentBalance(db, student.id)
+      const amount = key === 'tax.holdings' ? Math.floor(Math.max(0, balance) * rate / 100) : rate
+      if (amount === 0) continue
+      if (balance - amount < -db.settings.minusLimit) {
+        result.skipped.push(student.id)
+        continue
+      }
+      post(db, {
+        requestId: `monthly-tax:${key}:${month}:${student.id}`, from: studentRef(student.id), to: { kind: 'treasury' },
+        amount, reason: `${month} ${POLICY_DEFS[key].label}`, category: 'tax', by: '자동',
+      })
+      result.collected += amount
+      result.paidCount += 1
+      enforceArrears(db, student.id)
+    }
+    db.monthlyTaxRuns.push(result)
+  }
+}
 
 // ── 때가 된 일 처리 (서버 예약 작업이 할 일을 가짜 데이터에서는 읽을 때 처리)
 export function settleDue(db: MockDb) {
