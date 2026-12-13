@@ -1,6 +1,19 @@
 import type { Policies, PolicyKey } from './policies'
 import type {
   AdjustRequest,
+  ClassGoals,
+  InterestStatus,
+  InventoryItem,
+  LottoRound,
+  MarketState,
+  MarketView,
+  PayrollAdjust,
+  PayrollPreview,
+  Payslip,
+  Quest,
+  ShopItem,
+  Stock,
+  TermDeposit,
   Law,
   LedgerTransaction,
   MyAccount,
@@ -53,7 +66,7 @@ export interface DataRepository {
   // ── 지갑과 국고 (D-005, D-010, D-022, D-007: 필요한 만큼만 읽는다)
   getMyWallet(limit?: number): Promise<WalletSummary>
   getTreasury(): Promise<TreasurySummary>
-  /** 학생별 잔액 (교사·국고 관리 권한) */
+  /** 학생별 잔액 (교사만 — 개인 체납액 보호, D-012) */
   listBalances(): Promise<Record<string, number>>
   /** 한 학생의 거래 (교사) */
   getStudentLedger(studentId: string, limit?: number): Promise<WalletSummary>
@@ -71,6 +84,54 @@ export interface DataRepository {
   listLaws(): Promise<Law[]>
   saveLaw(law: Omit<Law, 'revisions'>, summary: string): Promise<Law>
   deleteLaw(id: string): Promise<void>
+
+  // ── 학민증권 (3단계)
+  getClassGoals(): Promise<ClassGoals>
+
+  // 정기예금·이자 (D-013)
+  listMyDeposits(): Promise<TermDeposit[]>
+  openDeposit(requestId: string, amount: number, weeks: 2 | 4): Promise<TermDeposit>
+  /** 중도 해지: 원금만 돌려받는다 */
+  cancelDeposit(id: string): Promise<void>
+  getInterestStatus(): Promise<InterestStatus>
+  /** 자유입출금 주간 이자 (국고 관리 권한). 그 주 최저 잔액 기준 */
+  payWeeklyInterest(): Promise<number>
+
+  // 월급 (D-014)
+  previewPayroll(): Promise<PayrollPreview>
+  runPayroll(adjust: Record<string, PayrollAdjust>): Promise<number>
+  listMyPayslips(): Promise<Payslip[]>
+
+  // 상점·보관함 (D-009, D-012)
+  listShopItems(): Promise<ShopItem[]>
+  saveShopItem(item: Omit<ShopItem, 'id'> & { id?: string }): Promise<ShopItem>
+  buyItem(requestId: string, itemId: string): Promise<InventoryItem>
+  listMyInventory(): Promise<InventoryItem[]>
+  useItem(id: string): Promise<void>
+
+  // 의뢰사무소 (D-011)
+  listQuests(): Promise<Quest[]>
+  saveQuest(q: Pick<Quest, 'title' | 'desc' | 'reward' | 'kind' | 'capacity' | 'deadline'>): Promise<Quest>
+  joinQuest(questId: string): Promise<void>
+  cancelQuestEntry(questId: string): Promise<void>
+  submitQuest(questId: string, note: string): Promise<void>
+  judgeQuestEntry(questId: string, entryId: string, result: 'done' | 'failed', reason?: string): Promise<void>
+  removeQuestEntry(questId: string, entryId: string, reason: string): Promise<void>
+  closeQuest(questId: string): Promise<void>
+
+  // 로또 (D-012)
+  listLottoRounds(): Promise<LottoRound[]>
+  createLottoRound(r: Pick<LottoRound, 'title' | 'prize' | 'winners' | 'fee'>): Promise<LottoRound>
+  grantLottoTickets(roundId: string, studentIds: string[], count: number): Promise<void>
+  buyLottoTicket(requestId: string, roundId: string): Promise<void>
+  drawLotto(roundId: string): Promise<string[]>
+
+  // 주식 (D-008)
+  getMarket(): Promise<MarketView>
+  trade(requestId: string, stockId: string, side: 'buy' | 'sell', qty: number): Promise<void>
+  /** 장 진행: 마감 → 오전장 → 오후장 → 마감(정산) */
+  advanceMarket(): Promise<MarketState>
+  saveStock(s: Pick<Stock, 'id' | 'name' | 'icon' | 'desc' | 'vol' | 'dividend'>): Promise<void>
 
   // ── 학년도와 데이터 (D-004)
   exportData(): Promise<string>

@@ -118,6 +118,13 @@ function SettingsForm({ settings, onSaved }: { settings: TeacherSettings; onSave
             hint={`레벨업마다 ${won(s.levelUpReward * b.multiplier)}`}
           />
         ))}
+        <Label text="학년도 시작일" hint="첫 월급 기간이 이날부터 계산돼요.">
+          <input className="field" type="date" value={s.yearStart} onChange={(e) => set('yearStart', e.target.value)} />
+        </Label>
+        <label className="flex items-center gap-2 self-end rounded-xl border border-stock-line px-3 py-3 text-sm font-bold">
+          <input type="checkbox" className="h-4 w-4" checked={s.paidLotto} onChange={(e) => set('paidLotto', e.target.checked)} />
+          유료 로또 응모 허용 (응모비는 국고로)
+        </label>
       </div>
 
       <h3 className="mt-5 mb-2 text-sm font-black text-stock-ink2">🔓 법으로 해금되는 제도</h3>

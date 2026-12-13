@@ -4,6 +4,7 @@ import { LawCard } from '../../components/LawView'
 import { LedgerList } from '../../components/Ledger'
 import { Planned } from '../../components/Planned'
 import { UserChip } from '../../components/UserChip'
+import { DutyPanel } from './DutyPanel'
 import { repo } from '../../data'
 import { won } from '../../lib/format'
 import { useData } from '../../lib/useData'
@@ -88,6 +89,7 @@ function GovTab({ tab }: { tab: TabId }) {
             title="📬 민원"
             items={['대통령에게 바란다 / 학급 민원', '전체 공개, 작성자 이름은 교사만 확인']}
           />
+          <DutyPanel />
           <TreasuryPanel />
           <Planned tone="gov" refs="D-020" title="💰 예산안" items={['은행 총재 제출 → 국회 의결 → 교사 실물 구매 → 국고 지출 기록']} />
         </>

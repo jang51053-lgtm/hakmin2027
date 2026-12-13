@@ -22,6 +22,7 @@ export const PERMISSIONS = {
   'lotto.run': '로또 회차 운영',
   'quest.post': '의뢰 등록',
   'quest.confirm': '의뢰·상시 과제 완료 확인',
+  'market.run': '주식시장 장 진행',
   // 성장
   'growth.homework': '과제 칸 채우기',
 } as const
@@ -46,7 +47,7 @@ export const PERMISSION_GROUPS: { name: string; keys: Permission[] }[] = [
       'duty.assign',
     ],
   },
-  { name: '학민증권', keys: ['treasury.manage', 'pos.operate', 'lotto.run', 'quest.post', 'quest.confirm'] },
+  { name: '학민증권', keys: ['treasury.manage', 'pos.operate', 'lotto.run', 'quest.post', 'quest.confirm', 'market.run'] },
   { name: '성장', keys: ['growth.homework'] },
 ]
 
@@ -59,6 +60,8 @@ export interface Position {
   permissions: Permission[]
   /** 월급은 법으로 정한 정책 값을 가리킨다 (D-016). 없으면 월급 없음 */
   salaryPolicy?: SalaryPolicyKey
+  /** 시민의무(청소구역 등). 환경부 장관(duty.assign)도 배정할 수 있다 — D-014 */
+  isDuty?: boolean
 }
 
 export const TALENTS = ['미술', '체육', '학습', '봉사'] as const
@@ -95,6 +98,12 @@ export type AccountRef =
   | { kind: 'treasury' }
   /** 새 돈이 생기고 사라지는 곳 (성장 보상, 기본금) — D-022 */
   | { kind: 'issuance' }
+  /** 주식시장 (사고팔 때 오가는 곳. 시세 차익만큼 늘거나 준다) */
+  | { kind: 'market' }
+  /** 정기예금에 묶인 돈 */
+  | { kind: 'deposit' }
+  /** 학생 의뢰 보관금 — D-011 */
+  | { kind: 'escrow' }
 
 export type LedgerCategory =
   | 'salary'
@@ -109,6 +118,10 @@ export type LedgerCategory =
   | 'fee'
   | 'budget'
   | 'base'
+  | 'stock'
+  | 'deposit'
+  | 'dividend'
+  | 'refund'
 
 export const CATEGORY_LABEL: Record<LedgerCategory, string> = {
   salary: '월급',
@@ -123,6 +136,10 @@ export const CATEGORY_LABEL: Record<LedgerCategory, string> = {
   fee: '수수료',
   budget: '예산',
   base: '국고 기본금',
+  stock: '주식',
+  deposit: '정기예금',
+  dividend: '배당',
+  refund: '환불·청산',
 }
 
 /** 추가 전용 원장의 거래 한 건. 금액은 정수 원. 고치거나 지우지 않는다. */
@@ -170,6 +187,10 @@ export interface TeacherSettings {
   levelUpBonus: { fromLevel: number; multiplier: number }[]
   /** 법으로 해금되는 제도 (D-021) */
   unlocks: { impeachment: boolean; veto: boolean; extraTaxes: boolean }
+  /** 학년도 시작일 (첫 월급 기간의 시작) */
+  yearStart: string
+  /** 유료 로또 응모 허용 — D-012 */
+  paidLotto: boolean
 }
 
 export interface LawArticle {
@@ -215,3 +236,199 @@ export interface AdjustRequest {
 }
 
 export type { PolicyKey }
+
+// ───────────────────────── 3단계: 학민증권 ─────────────────────────
+
+/** 상점 물건 (교사 상점만) — D-009 */
+export interface ShopItem {
+  id: string
+  name: string
+  icon: string
+  price: number
+  /** ticket = 사용권 (체납 시 판매가로 청산), avatar = 캐릭터 아이템 */
+  kind: 'ticket' | 'avatar'
+  desc?: string
+  /** 남은 수량. null이면 무제한 */
+  stock: number | null
+  active: boolean
+}
+
+/** 보관함 (쿠폰·조각함을 하나로) — D-012 */
+export interface InventoryItem {
+  id: string
+  studentId: string
+  itemId: string
+  name: string
+  icon: string
+  kind: ShopItem['kind']
+  price: number
+  boughtAt: string
+  usedAt?: string
+  liquidatedAt?: string
+}
+
+export type QuestEntryStatus = 'joined' | 'waiting' | 'submitted' | 'done' | 'failed' | 'removed' | 'cancelled'
+
+export interface QuestEntry {
+  id: string
+  studentId: string
+  status: QuestEntryStatus
+  /** 제출 내용 / 판정 사유 */
+  note?: string
+  reason?: string
+  at: string
+}
+
+/** 의뢰 — D-011. standing = 상시 과제(정원 없음), recruit = 모집 의뢰(정원 있음) */
+export interface Quest {
+  id: string
+  title: string
+  desc: string
+  reward: number
+  kind: 'standing' | 'recruit'
+  capacity?: number
+  /** 마감일 (YYYY-MM-DD). 지나면 미완료 참여자는 자동으로 빠진다 */
+  deadline?: string
+  poster: { kind: 'teacher' } | { kind: 'student'; studentId: string; name: string }
+  createdAt: string
+  closed?: boolean
+  entries: QuestEntry[]
+}
+
+/** 로또 회차 — D-012 */
+export interface LottoRound {
+  id: string
+  title: string
+  /** 당첨자 1명당 상금 (국고에서) */
+  prize: number
+  winners: number
+  /** 응모비 (0이면 응모권 지급형) */
+  fee: number
+  status: 'open' | 'drawn'
+  /** 학생별 응모권 수 */
+  tickets: Record<string, number>
+  result?: string[]
+  createdAt: string
+  drawnAt?: string
+}
+
+/** 정기예금 — D-013 */
+export interface TermDeposit {
+  id: string
+  studentId: string
+  principal: number
+  weeks: 2 | 4
+  ratePct: number
+  startAt: string
+  maturesAt: string
+  status: 'active' | 'matured' | 'cancelled'
+  closedAt?: string
+  interestPaid?: number
+}
+
+/** 가상 주식 종목 — D-008 (정수 원) */
+export interface Stock {
+  id: string
+  name: string
+  icon: string
+  desc: string
+  price: number
+  initPrice: number
+  /** 그날 시작가. 하루 변동은 ±30%까지 */
+  basePrice: number
+  /** 변동성 (0.05 = 안정, 0.2 = 출렁임) */
+  vol: number
+  /** 거래정지 남은 날 */
+  suspension: number
+  dividend: boolean
+  /** 날마다 종가 (최근 30일) */
+  history: number[]
+}
+
+export interface Holding {
+  stockId: string
+  qty: number
+  /** 평균 매입가 */
+  avgPrice: number
+}
+
+export interface NewsItem {
+  id: string
+  at: string
+  text: string
+  tone: 'info' | 'good' | 'bad' | 'rumor'
+}
+
+/** 장 상태. phase 0 = 장 마감(대기), 1 = 오전장, 2 = 오후장 */
+export interface MarketState {
+  day: number
+  phase: 0 | 1 | 2
+  pendingRumor?: { text: string; effects: { id: string; dir: 'up' | 'down' }[] }
+  news: NewsItem[]
+}
+
+export interface MarketView {
+  state: MarketState
+  stocks: Stock[]
+  /** 학생에게만 */
+  holdings?: Holding[]
+  feePct: number
+}
+
+/** 급여 한 사람분 — D-014 */
+export interface PayrollLine {
+  studentId: string
+  name: string
+  items: { label: string; monthly: number; days: number; periodDays: number; amount: number }[]
+  gross: number
+  /** 감액 (사유 필수) */
+  reduce: number
+  hold: boolean
+  note?: string
+  tax: number
+  net: number
+}
+
+export interface PayrollPreview {
+  periodStart: string
+  periodEnd: string
+  /** 이미 지급한 기간이면 true (지급할 것 없음) */
+  alreadyPaid: boolean
+  lines: PayrollLine[]
+  taxPct: number
+  treasuryBalance: number
+}
+
+export interface PayrollAdjust {
+  hold?: boolean
+  reduce?: number
+  note?: string
+}
+
+export interface Payslip {
+  runId: string
+  periodStart: string
+  periodEnd: string
+  paidAt: string
+  line: PayrollLine
+}
+
+export interface InterestStatus {
+  ratePct: number
+  lastPaidAt?: string
+  /** 이번 주에 지급할 수 있는가 */
+  canPay: boolean
+  /** 학생별 예상 이자 (지급 권한자에게만) */
+  preview?: { studentId: string; name: string; minBalance: number; interest: number }[]
+  /** 이번 주 이자 합계 (국고 관리 권한자에게) */
+  totalPreview?: number
+}
+
+export interface ClassGoals {
+  treasury: number
+  ratio: number
+  /** 정기예금 합계 */
+  totalSavings: number
+  /** 마이너스 잔액 합계 (양수) */
+  totalArrears: number
+}

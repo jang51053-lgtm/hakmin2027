@@ -84,18 +84,18 @@ export function HubPage() {
   )
 }
 
-/** 학급 공동 목표 (가볍게, D-020). 지금은 국고만, 나머지는 기능이 생기면 채운다. */
+/** 학급 공동 목표 (가볍게, D-012·D-020). 개인은 드러나지 않는 합계만 */
 function ClassGoals() {
-  const { state, reload } = useData(() => repo.getTreasury())
+  const { state, reload } = useData(() => repo.getClassGoals())
   return (
     <section className="card p-5">
       <h3 className="text-sm font-black text-gov-blue">우리 반 공동 목표</h3>
       <DataView state={state} onRetry={reload}>
-        {(t) => (
+        {(g) => (
           <div className="mt-3 grid gap-3 sm:grid-cols-3">
-            <Stat label="국고 잔액" value={won(t.balance)} hint={`실물 예산 약 ${won(Math.floor(t.balance / t.ratio))}`} />
-            <Stat label="학급 총 저축액" value="—" hint="정기예금이 생기면 표시" />
-            <Stat label="학급 전체 체납액" value="—" hint="체납 기능이 생기면 표시" />
+            <Stat label="국고 잔액" value={won(g.treasury)} hint={`실물 예산 약 ${won(Math.floor(g.treasury / g.ratio))}`} />
+            <Stat label="학급 총 저축액" value={won(g.totalSavings)} hint="정기예금 합계" />
+            <Stat label="학급 전체 체납액" value={won(g.totalArrears)} hint={g.totalArrears > 0 ? '함께 줄여 봐요' : '체납 없음 👍'} />
           </div>
         )}
       </DataView>

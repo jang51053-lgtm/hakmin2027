@@ -512,6 +512,10 @@ function PositionsModal({
               ))}
             </select>
           </Label>
+          <label className="flex items-center gap-2 text-sm font-bold">
+            <input type="checkbox" className="h-4 w-4" checked={!!editing.isDuty} onChange={(e) => setEditing({ ...editing, isDuty: e.target.checked || undefined })} />
+            시민의무 (청소구역 등) — 시민의무 배정 권한(환경부 장관 등)도 줄 수 있어요
+          </label>
           <div className="space-y-3">
             {PERMISSION_GROUPS.map((g) => (
               <fieldset key={g.name}>

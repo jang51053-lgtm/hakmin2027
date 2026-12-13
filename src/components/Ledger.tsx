@@ -4,6 +4,9 @@ import { shortDate, signedWon, won } from '../lib/format'
 function accountLabel(ref: AccountRef, students?: Map<string, Student>) {
   if (ref.kind === 'treasury') return '국고'
   if (ref.kind === 'issuance') return '새로 발행'
+  if (ref.kind === 'market') return '주식시장'
+  if (ref.kind === 'deposit') return '정기예금'
+  if (ref.kind === 'escrow') return '의뢰 보관금'
   const st = students?.get(ref.studentId)
   return st ? `${st.name}(${st.loginId})` : '학생'
 }
@@ -41,7 +44,7 @@ export function LedgerList({
               <span className="block truncate text-[11px] text-stock-ink4">
                 {CATEGORY_LABEL[t.category]}
                 {!perspective && ` · ${accountLabel(t.from, students)} → ${accountLabel(t.to, students)}`}
-                {perspective && !incoming && t.to.kind !== 'student' && ` · ${accountLabel(t.to, students)}로`}
+                {perspective && !incoming && t.to.kind !== 'student' && ` · ${withRo(accountLabel(t.to, students))}`}
                 {perspective && incoming && t.from.kind !== 'student' && ` · ${accountLabel(t.from, students)}에서`}
                 {t.by && ` · 처리 ${t.by}`}
               </span>
@@ -54,4 +57,12 @@ export function LedgerList({
       })}
     </ul>
   )
+}
+
+/** '국고로' / '주식시장으로' — 받침이 있으면(ㄹ 받침 제외) '으로' */
+function withRo(word: string) {
+  const code = word.charCodeAt(word.length - 1) - 0xac00
+  if (code < 0 || code > 11171) return `${word}로`
+  const jong = code % 28
+  return jong === 0 || jong === 8 ? `${word}로` : `${word}으로`
 }
