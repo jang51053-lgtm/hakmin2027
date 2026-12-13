@@ -1,5 +1,14 @@
 import { defaultPolicies, type Policies } from '../policies'
 import type {
+  AssemblySession,
+  Bill,
+  Complaint,
+  ExecutiveOrder,
+  Party,
+  Poll,
+  Violation,
+  VoteChoice,
+  WeeklyReport,
   Holding,
   InventoryItem,
   Law,
@@ -21,14 +30,14 @@ import type {
  * 가짜 데이터 (개발용 가상 학생만 사용한다. 실제 학생 정보 금지)
  *
  * 테스트 계정
- *  - 학생: 아이디 2701 / 2702 / 2703, 비밀번호 hakmin1
+ *  - 학생: 아이디 2701 ~ 2706, 비밀번호 hakmin1
  *  - 교사: teacher@hakmin.test, 비밀번호 teacher1
  */
 export const MOCK_STUDENT_PASSWORD = 'hakmin1'
 export const MOCK_TEACHER = { email: 'teacher@hakmin.test', password: 'teacher1', name: '담임 선생님' }
 export const DEFAULT_PIN = '0000'
 
-export const DB_VERSION = 4
+export const DB_VERSION = 5
 
 /** 가짜 데이터 저장소 전체 모양. localStorage에 통째로 저장한다. */
 export interface MockDb {
@@ -53,6 +62,15 @@ export interface MockDb {
   market: MarketState
   payrollRuns: { id: string; periodStart: string; periodEnd: string; paidAt: string; lines: PayrollLine[] }[]
   economy: { lastInterestAt?: string }
+  // 4단계
+  parties: Party[]
+  sessions: AssemblySession[]
+  bills: Bill[]
+  orders: ExecutiveOrder[]
+  complaints: (Omit<Complaint, 'authorName' | 'mine'> & { authorId: string })[]
+  reports: WeeklyReport[]
+  violations: Violation[]
+  polls: (Omit<Poll, 'total' | 'counts' | 'myVote'> & { votes: Record<string, number> })[]
 }
 
 /** 오늘을 기준으로 n일 전 (가짜 데이터가 늘 '지금' 근처에 있게) */
@@ -69,19 +87,21 @@ const seedStudents: Student[] = [
   { id: 's1', loginId: '2701', number: 1, name: '가상학생1', talent: '학습' },
   { id: 's2', loginId: '2702', number: 2, name: '가상학생2', talent: '미술' },
   { id: 's3', loginId: '2703', number: 3, name: '가상학생3', talent: '체육' },
+  { id: 's4', loginId: '2704', number: 4, name: '가상학생4', talent: '봉사' },
+  { id: 's5', loginId: '2705', number: 5, name: '가상학생5', talent: '학습' },
+  { id: 's6', loginId: '2706', number: 6, name: '가상학생6', talent: '미술' },
 ]
 
 /** 기본 직책 템플릿 (마스터 플랜 v1.1 4장) + 시민의무(청소구역) */
 const seedPositions: Position[] = [
-  { id: 'president', name: '대통령', permissions: ['law.promulgate', 'gov.executiveOrder', 'gov.viewAllReports'], salaryPolicy: 'salary.president' },
-  { id: 'env', name: '환경부 장관', alias: '청소부장', permissions: ['duty.assign', 'violation.record'], salaryPolicy: 'salary.minister' },
+  { id: 'president', name: '대통령', permissions: ['law.promulgate', 'gov.executiveOrder', 'gov.viewAllReports', 'complaint.answer'], salaryPolicy: 'salary.president' },
+  { id: 'env', name: '환경부 장관', alias: '청소부장', permissions: ['duty.assign', 'violation.record', 'complaint.answer'], salaryPolicy: 'salary.minister' },
   { id: 'edu', name: '교육부 장관', alias: '숙제부장', permissions: ['quest.confirm', 'growth.homework', 'violation.record'], salaryPolicy: 'salary.minister' },
-  { id: 'meal', name: '급식부 장관', alias: '급식부장', permissions: ['duty.assign'], salaryPolicy: 'salary.minister' },
+  { id: 'meal', name: '급식부 장관', alias: '급식부장', permissions: ['duty.assign', 'complaint.answer'], salaryPolicy: 'salary.minister' },
   { id: 'sports', name: '체육부 장관', alias: '체육부장', permissions: ['quest.post'], salaryPolicy: 'salary.minister' },
   { id: 'bank', name: '은행 총재', permissions: ['treasury.manage', 'pos.operate', 'lotto.run'], salaryPolicy: 'salary.minister' },
   { id: 'prosecutor', name: '검사', permissions: ['violation.review'], salaryPolicy: 'salary.minister' },
   { id: 'clerk', name: '회의록 기록자', permissions: ['minutes.write'] },
-  { id: 'partyLeader', name: '정당 대표', permissions: ['bill.propose.solo', 'party.adoptLine'] },
   { id: 'duty-floor', name: '교실 바닥', permissions: [], salaryPolicy: 'salary.duty', isDuty: true },
   { id: 'duty-board', name: '칠판·교탁', permissions: [], salaryPolicy: 'salary.duty', isDuty: true },
   { id: 'duty-recycle', name: '분리수거', permissions: [], salaryPolicy: 'salary.duty', isDuty: true },
@@ -93,6 +113,9 @@ const seedAssignments: PositionAssignment[] = [
   { id: 'a2', positionId: 'bank', studentId: 's2', startedAt: iso(35) },
   { id: 'a3', positionId: 'duty-floor', studentId: 's1', startedAt: iso(44) },
   { id: 'a4', positionId: 'duty-recycle', studentId: 's3', startedAt: iso(44) },
+  { id: 'a5', positionId: 'env', studentId: 's4', startedAt: iso(38) },
+  { id: 'a6', positionId: 'prosecutor', studentId: 's5', startedAt: iso(38) },
+  { id: 'a7', positionId: 'clerk', studentId: 's6', startedAt: iso(38) },
 ]
 
 const seedSettings = (): TeacherSettings => ({
@@ -269,6 +292,18 @@ const seedLaws = (): Law[] => [
     ],
     revisions: rev('교사 템플릿'),
   },
+  {
+    id: 'life',
+    kind: 'law',
+    title: '생활법',
+    articles: [
+      { id: 'lf1', title: '제1조 (시민의무)', text: '맡은 청소구역·당번을 하지 않으면 벌금 {fine.duty}을 낸다.' },
+      { id: 'lf2', title: '제2조 (숙제)', text: '숙제를 내지 않으면 벌금 {fine.homework}을 낸다.' },
+      { id: 'lf3', title: '제3조 (생활 규칙)', text: '학급 생활 규칙을 어기면 벌금 {fine.rule}을 낸다.' },
+    ],
+    teacherNote: '허점: 같은 날 같은 위반을 여러 번 기록할 수 있는지 정하지 않음.',
+    revisions: rev('교사 템플릿'),
+  },
 ]
 
 export function createSeedDb(): MockDb {
@@ -296,5 +331,103 @@ export function createSeedDb(): MockDb {
     market: seedMarket(),
     payrollRuns: [],
     economy: {},
+    ...seedGov(),
   })
+}
+
+/** 4단계 학민정부 예시 데이터: 정당 둘(+무소속), 이번 달 정기회, 법안 몇 건 */
+function seedGov() {
+  const now = new Date()
+  const sessionId = 'sess-1'
+  const votes = (m: Record<string, VoteChoice>) => m
+  const parties: Party[] = [
+    { id: 'p1', name: '푸른당', color: '#1f6fe5', leaderId: 's2', members: ['s2', 's4'], pending: [], createdAt: iso(40) },
+    { id: 'p2', name: '새싹당', color: '#16a34a', leaderId: 's3', members: ['s3', 's5'], pending: [], createdAt: iso(40) },
+  ]
+  const sessions: AssemblySession[] = [
+    { id: sessionId, kind: 'regular', title: `${now.getMonth() + 1}월 정기회`, openedAt: iso(12), minutes: '' },
+  ]
+  const bills: Bill[] = [
+    {
+      id: 'b1',
+      no: 1,
+      sessionId,
+      title: '주식 매도 수수료 인하',
+      reason: '수수료가 높아서 주식을 잘 안 팔게 돼요.',
+      change: { kind: 'policy', key: 'fee.stockSell', from: 5, to: 3 },
+      proposerId: 's2',
+      cosigners: [],
+      status: 'approved',
+      constitutional: false,
+      createdAt: iso(6),
+      votes: votes({ s2: 'yes', s3: 'yes', s4: 'yes', s5: 'no', s6: 'abstain' }),
+      partyLines: [],
+      result: { yes: 3, no: 1, abstain: 1, eligible: 5, passRate: 60, passed: true, closedAt: iso(4) },
+      approvedAt: iso(1),
+      dueAt: new Date(daysAgo(-2).getTime()).toISOString(),
+    },
+    {
+      id: 'b2',
+      no: 2,
+      sessionId,
+      title: '자유입출금 이자 올리기',
+      reason: '저축을 더 하게 만들고 싶어요.',
+      change: { kind: 'policy', key: 'interest.free', from: 1, to: 2 },
+      proposerId: 's4',
+      cosigners: [{ studentId: 's2', status: 'agreed' }],
+      status: 'tabled',
+      constitutional: false,
+      createdAt: iso(3),
+      votes: {},
+      partyLines: [],
+    },
+    {
+      id: 'b3',
+      no: 3,
+      sessionId,
+      title: '생활법 제4조(지각) 신설',
+      reason: '지각하는 사람이 많아요.',
+      change: { kind: 'enact', lawId: 'life', articleTitle: '제4조 (지각)', text: '수업 시작 뒤에 들어오면 벌금 {fine.rule}을 낸다.' },
+      proposerId: 's6',
+      cosigners: [
+        { studentId: 's4', status: 'agreed' },
+        { studentId: 's5', status: 'requested' },
+      ],
+      status: 'gathering',
+      constitutional: false,
+      createdAt: iso(1),
+      votes: {},
+      partyLines: [],
+    },
+  ]
+  const orders: ExecutiveOrder[] = [
+    {
+      id: 'o1',
+      no: 1,
+      title: '이번 주 급식 줄 서기 순서',
+      body: '이번 주는 번호 역순으로 급식 줄을 섭니다.',
+      lawRef: { lawId: 'life', articleId: 'lf3', label: '생활법 제3조 (생활 규칙)' },
+      issuedAt: iso(2),
+      until: ymd(daysAgo(-4)),
+      issuedBy: '가상학생1',
+      status: 'active',
+    },
+  ]
+  const complaints: MockDb['complaints'] = [
+    { id: 'cp1', board: 'class', title: '복도가 너무 시끄러워요', body: '쉬는 시간에 복도에서 뛰는 사람이 많아요.', at: iso(3), authorId: 's3', answer: { text: '환경부에서 다음 주부터 복도 순찰을 할게요.', by: '가상학생4 (환경부 장관)', at: iso(2) } },
+    { id: 'cp2', board: 'president', title: '체육 시간을 늘려 주세요', body: '금요일 마지막 시간에 체육을 하면 좋겠어요.', at: iso(1), authorId: 's5' },
+  ]
+  const monday = new Date(daysAgo(0))
+  monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7))
+  const reports: WeeklyReport[] = [
+    { id: 'r1', positionId: 'env', positionName: '환경부 장관', weekStart: ymd(monday), text: '청소구역 4곳 모두 점검. 복도 구역이 비어 있어 배정이 필요해요.', by: '가상학생4', at: iso(1) },
+  ]
+  const violations: Violation[] = [
+    { id: 'v1', studentId: 's6', studentName: '가상학생6', fineKey: 'fine.duty', amount: 1000, lawLabel: '생활법 제1조 (시민의무)', note: '복도 청소 안 함', recordedBy: '가상학생4', recordedAt: iso(2), status: 'recorded' },
+    { id: 'v2', studentId: 's3', studentName: '가상학생3', fineKey: 'fine.rule', amount: 2000, lawLabel: '생활법 제3조 (생활 규칙)', note: '수업 중 떠들기 (3회)', recordedBy: '가상학생4', recordedAt: iso(3), status: 'submitted', reviewedBy: '가상학생5', submittedAt: iso(2) },
+  ]
+  const polls: MockDb['polls'] = [
+    { id: 'poll1', question: '학급 행사로 무엇을 할까요?', options: ['영화 보기', '체육 대회', '보드게임'], createdBy: '교사', createdAt: iso(2), closed: false, votes: { s2: 0, s4: 1 } },
+  ]
+  return { parties, sessions, bills, orders, complaints, reports, violations, polls }
 }

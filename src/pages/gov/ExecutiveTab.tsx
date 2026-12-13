@@ -1,0 +1,422 @@
+import { useState } from 'react'
+import { Link } from 'react-router-dom'
+import { DataView } from '../../components/DataView'
+import { LedgerList } from '../../components/Ledger'
+import { ErrorText, Label, Modal, Pill, Toast } from '../../components/ui'
+import { repo } from '../../data'
+import type { Complaint, ExecutiveOrder, Law } from '../../data/types'
+import { shortDate, won } from '../../lib/format'
+import { useAction } from '../../lib/useAction'
+import { useData } from '../../lib/useData'
+import { usePermissions } from '../../lib/usePermissions'
+import { useToast } from '../../lib/useToast'
+import { DutyPanel } from './DutyPanel'
+import { Empty, GovButton, GovCard } from './govUi'
+
+/** 행정부: 행정명령, 민원, 부처별 주간 보고, 시민의무, 국고, 예산안 — D-018, D-020 */
+export function ExecutiveTab({ onChange }: { onChange?: () => void }) {
+  return (
+    <>
+      <OrdersPanel onChange={onChange} />
+      <ComplaintsPanel />
+      <ReportsPanel />
+      <DutyPanel />
+      <TreasuryPanel />
+      <BudgetPanel />
+    </>
+  )
+}
+
+const ORDER_STATUS: Record<ExecutiveOrder['status'], { label: string; tone: 'green' | 'gray' | 'red' }> = {
+  active: { label: '시행 중', tone: 'green' },
+  expired: { label: '기간 만료', tone: 'gray' },
+  revoked: { label: '해제', tone: 'red' },
+}
+
+function OrdersPanel({ onChange }: { onChange?: () => void }) {
+  const { can, isTeacher } = usePermissions()
+  const { state, reload } = useData(async () => {
+    const [orders, laws] = await Promise.all([repo.listOrders(), repo.listLaws()])
+    return { orders, laws }
+  })
+  const [issuing, setIssuing] = useState(false)
+  const toast = useToast()
+  const { run, busy, error } = useAction()
+  const done = (msg: string) => {
+    toast.show(msg)
+    reload()
+    onChange?.()
+  }
+  const revoke = (o: ExecutiveOrder, by: 'assembly' | 'court') => {
+    const r = prompt(by === 'court' ? '무효화 사유 (헌법 위배 내용)' : '국회 해제 사유 (표결 결과 등)')
+    if (r) run(() => repo.revokeOrder(o.id, by, r), () => done(by === 'court' ? '무효화했어요' : '해제했어요'))
+  }
+  return (
+    <GovCard title="📣 행정명령" right={can('gov.executiveOrder') && !isTeacher && <GovButton onClick={() => setIssuing(true)}>+ 행정명령 발령</GovButton>}>
+      <p className="mb-3 text-xs text-gray-500">대통령이 근거 법 조항을 골라 바로 발령해요. 모든 학생 화면에 공지로 보이고, 기간이 끝나면 저절로 만료돼요. 국회 표결로 해제하거나 선생님이 헌법에 따라 무효화할 수 있어요.</p>
+      <ErrorText>{error}</ErrorText>
+      <DataView state={state} onRetry={reload}>
+        {({ orders, laws }) => (
+          <>
+            {orders.length === 0 ? (
+              <Empty>아직 발령된 행정명령이 없어요.</Empty>
+            ) : (
+              <ul className="space-y-2">
+                {orders.map((o) => (
+                  <li key={o.id} className={`rounded-xl border p-4 ${o.status === 'active' ? 'border-gov-gold/60 bg-amber-50/40' : 'border-gray-100 bg-gray-50'}`}>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-xs font-black text-gray-400">제{o.no}호</span>
+                      <Pill tone={ORDER_STATUS[o.status].tone}>{ORDER_STATUS[o.status].label}</Pill>
+                      <span className="text-xs text-gray-500">
+                        {shortDate(o.issuedAt)} ~ {o.until.slice(5).replace('-', '/')} · {o.issuedBy}
+                      </span>
+                    </div>
+                    <p className="mt-1 font-black text-gov-blue">{o.title}</p>
+                    <p className="whitespace-pre-wrap text-sm text-gray-700">{o.body}</p>
+                    <p className="mt-1 text-xs text-gray-500">근거: {o.lawRef.label}</p>
+                    {o.revoked && (
+                      <p className="mt-2 rounded-lg bg-red-50 px-3 py-1.5 text-xs text-up">
+                        {o.revoked.by === 'court' ? '⚖️ 헌법에 따라 무효화' : '🏛️ 국회 표결로 해제'}: {o.revoked.reason}
+                      </p>
+                    )}
+                    {o.status === 'active' && (isTeacher || can('session.run')) && (
+                      <div className="mt-2 flex gap-2">
+                        {can('session.run') && (
+                          <GovButton small tone="ghost" disabled={busy} onClick={() => revoke(o, 'assembly')}>
+                            국회 해제 기록
+                          </GovButton>
+                        )}
+                        {isTeacher && (
+                          <GovButton small tone="red" disabled={busy} onClick={() => revoke(o, 'court')}>
+                            헌법 위배 무효화
+                          </GovButton>
+                        )}
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {issuing && (
+              <OrderEditor
+                laws={laws}
+                onClose={() => setIssuing(false)}
+                onDone={() => {
+                  setIssuing(false)
+                  done('행정명령을 발령했어요')
+                }}
+              />
+            )}
+          </>
+        )}
+      </DataView>
+      <Toast text={toast.text} />
+    </GovCard>
+  )
+}
+
+function OrderEditor({ laws, onClose, onDone }: { laws: Law[]; onClose: () => void; onDone: () => void }) {
+  const [d, setD] = useState(() => {
+    const week = new Date(Date.now() + 6 * 86_400_000)
+    const until = `${week.getFullYear()}-${String(week.getMonth() + 1).padStart(2, '0')}-${String(week.getDate()).padStart(2, '0')}`
+    return { title: '', body: '', ref: '', until }
+  })
+  const { run, busy, error } = useAction()
+  const [lawId, articleId] = d.ref.split('|')
+  return (
+    <Modal title="행정명령 발령" onClose={onClose}>
+      <div className="space-y-3">
+        <Label text="제목">
+          <input className="field" value={d.title} onChange={(e) => setD({ ...d, title: e.target.value })} />
+        </Label>
+        <Label text="내용">
+          <textarea className="field h-24" value={d.body} onChange={(e) => setD({ ...d, body: e.target.value })} />
+        </Label>
+        <Label text="근거 법 조항 (꼭 고르기)">
+          <select className="field" value={d.ref} onChange={(e) => setD({ ...d, ref: e.target.value })}>
+            <option value="">고르기</option>
+            {laws.map((l) => (
+              <optgroup key={l.id} label={l.title}>
+                {l.articles.map((a) => (
+                  <option key={a.id} value={`${l.id}|${a.id}`}>
+                    {l.title} {a.title}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+        </Label>
+        <Label text="끝나는 날">
+          <input className="field" type="date" value={d.until} onChange={(e) => setD({ ...d, until: e.target.value })} />
+        </Label>
+        <p className="text-xs text-gray-500">행정명령은 교실에서 지키는 약속이에요. 돈이나 설정을 직접 바꾸지는 않아요.</p>
+        <ErrorText>{error}</ErrorText>
+        <GovButton disabled={busy} onClick={() => run(() => repo.issueOrder({ title: d.title, body: d.body, until: d.until, lawId: lawId ?? '', articleId: articleId ?? '' }), onDone)}>
+          발령
+        </GovButton>
+      </div>
+    </Modal>
+  )
+}
+
+const BOARD: Record<Complaint['board'], string> = { president: '🙋 대통령에게 바란다', class: '🏫 학급 민원' }
+
+function ComplaintsPanel() {
+  const { can, studentId } = usePermissions()
+  const { state, reload } = useData(() => repo.listComplaints())
+  const [board, setBoard] = useState<Complaint['board']>('president')
+  const [writing, setWriting] = useState(false)
+  const toast = useToast()
+  const { run, busy, error } = useAction()
+  return (
+    <GovCard title="📬 민원" right={studentId && <GovButton onClick={() => setWriting(true)}>+ 민원 쓰기</GovButton>}>
+      <div className="mb-3 flex gap-1 rounded-xl bg-gov-light p-1 text-sm font-bold">
+        {(['president', 'class'] as const).map((b) => (
+          <button key={b} className={`flex-1 rounded-lg py-2 ${board === b ? 'bg-white text-gov-blue shadow-sm' : 'text-gray-500'}`} onClick={() => setBoard(b)}>
+            {BOARD[b]}
+          </button>
+        ))}
+      </div>
+      <p className="mb-3 text-xs text-gray-500">모두에게 공개되지만 쓴 사람 이름은 선생님만 볼 수 있어요.</p>
+      <ErrorText>{error}</ErrorText>
+      <DataView state={state} onRetry={reload}>
+        {(list) => {
+          const shown = list.filter((c) => c.board === board)
+          return shown.length === 0 ? (
+            <Empty>아직 민원이 없어요.</Empty>
+          ) : (
+            <ul className="space-y-2">
+              {shown.map((c) => (
+                <li key={c.id} className="rounded-xl border border-gray-100 p-4">
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs text-gray-400">
+                    {shortDate(c.at)}
+                    {c.mine && <Pill tone="blue">내 민원</Pill>}
+                    {c.authorName && <Pill tone="gold">작성자 {c.authorName} (교사만)</Pill>}
+                    <Pill tone={c.answer ? 'green' : 'gray'}>{c.answer ? '답변 완료' : '답변 대기'}</Pill>
+                  </div>
+                  <p className="mt-1 font-black text-gov-blue">{c.title}</p>
+                  <p className="whitespace-pre-wrap text-sm text-gray-700">{c.body}</p>
+                  {c.answer ? (
+                    <div className="mt-2 rounded-lg bg-gov-light p-3 text-sm">
+                      <p className="text-xs font-bold text-gov-blue">
+                        ↳ {c.answer.by} · {shortDate(c.answer.at)}
+                      </p>
+                      <p className="whitespace-pre-wrap">{c.answer.text}</p>
+                    </div>
+                  ) : (
+                    can('complaint.answer') && (
+                      <GovButton
+                        small
+                        tone="ghost"
+                        disabled={busy}
+                        onClick={() => {
+                          const t = prompt('답변')
+                          if (t)
+                            run(() => repo.answerComplaint(c.id, t), () => {
+                              toast.show('답변했어요')
+                              reload()
+                            })
+                        }}
+                      >
+                        답변하기
+                      </GovButton>
+                    )
+                  )}
+                </li>
+              ))}
+            </ul>
+          )
+        }}
+      </DataView>
+      {writing && (
+        <ComplaintEditor
+          board={board}
+          onClose={() => setWriting(false)}
+          onDone={(b) => {
+            setWriting(false)
+            setBoard(b)
+            toast.show('민원을 올렸어요')
+            reload()
+          }}
+        />
+      )}
+      <Toast text={toast.text} />
+    </GovCard>
+  )
+}
+
+function ComplaintEditor({ board, onClose, onDone }: { board: Complaint['board']; onClose: () => void; onDone: (b: Complaint['board']) => void }) {
+  const [d, setD] = useState({ board, title: '', body: '' })
+  const { run, busy, error } = useAction()
+  return (
+    <Modal title="민원 쓰기" onClose={onClose}>
+      <div className="space-y-3">
+        <Label text="어디에">
+          <select className="field" value={d.board} onChange={(e) => setD({ ...d, board: e.target.value as Complaint['board'] })}>
+            <option value="president">{BOARD.president}</option>
+            <option value="class">{BOARD.class}</option>
+          </select>
+        </Label>
+        <Label text="제목">
+          <input className="field" value={d.title} onChange={(e) => setD({ ...d, title: e.target.value })} />
+        </Label>
+        <Label text="내용" hint="이름은 친구들에게 보이지 않지만 선생님은 볼 수 있어요. 바르게 써 주세요.">
+          <textarea className="field h-28" value={d.body} onChange={(e) => setD({ ...d, body: e.target.value })} />
+        </Label>
+        <ErrorText>{error}</ErrorText>
+        <GovButton disabled={busy} onClick={() => run(() => repo.postComplaint(d), () => onDone(d.board))}>
+          올리기
+        </GovButton>
+      </div>
+    </Modal>
+  )
+}
+
+function ReportsPanel() {
+  const { can } = usePermissions()
+  const { state, reload } = useData(() => repo.listReports())
+  const [writing, setWriting] = useState<{ id: string; name: string } | null>(null)
+  const [text, setText] = useState('')
+  const toast = useToast()
+  const { run, busy, error } = useAction()
+  return (
+    <GovCard title="📋 부처별 주간 보고">
+      <DataView state={state} onRetry={reload}>
+        {({ reports, myPositions }) => {
+          if (reports.length === 0 && myPositions.length === 0 && !can('gov.viewAllReports')) return <Empty>부처 보고는 장관과 대통령, 선생님이 볼 수 있어요.</Empty>
+          return (
+            <div className="space-y-3">
+              <p className="text-xs text-gray-500">장관은 이번 주 한 일을 보고해요. 대통령과 선생님은 모든 부처 보고를 볼 수 있어요.</p>
+              {myPositions.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {myPositions.map((p) => (
+                    <GovButton
+                      key={p.id}
+                      small
+                      onClick={() => {
+                        setWriting(p)
+                        setText('')
+                      }}
+                    >
+                      ✍️ {p.name} 이번 주 보고
+                    </GovButton>
+                  ))}
+                </div>
+              )}
+              {writing && (
+                <div className="space-y-2 rounded-xl bg-gov-light p-3">
+                  <textarea className="field h-24" value={text} onChange={(e) => setText(e.target.value)} placeholder={`${writing.name}: 이번 주에 한 일, 문제, 다음 주 계획`} />
+                  <ErrorText>{error}</ErrorText>
+                  <div className="flex gap-2">
+                    <GovButton
+                      small
+                      disabled={busy}
+                      onClick={() =>
+                        run(() => repo.saveReport(writing.id, text), () => {
+                          setWriting(null)
+                          toast.show('보고를 올렸어요')
+                          reload()
+                        })
+                      }
+                    >
+                      올리기
+                    </GovButton>
+                    <GovButton small tone="ghost" onClick={() => setWriting(null)}>
+                      취소
+                    </GovButton>
+                  </div>
+                </div>
+              )}
+              {reports.length === 0 ? (
+                <Empty>아직 보고가 없어요.</Empty>
+              ) : (
+                <ul className="grid gap-2 md:grid-cols-2">
+                  {reports.map((r) => (
+                    <li key={r.id} className="rounded-xl border border-gray-100 p-3">
+                      <p className="text-xs text-gray-400">
+                        {r.weekStart.slice(5).replace('-', '/')} 주 · {r.by}
+                      </p>
+                      <p className="font-black text-gov-blue">{r.positionName}</p>
+                      <p className="whitespace-pre-wrap text-sm text-gray-700">{r.text}</p>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )
+        }}
+      </DataView>
+      <Toast text={toast.text} />
+    </GovCard>
+  )
+}
+
+/** 국고 현황: 잔액은 모두에게, 거래 내역은 국고 관리 권한(은행 총재)과 교사에게 (D-020, D-022) */
+function TreasuryPanel() {
+  const { state, reload } = useData(() => repo.getTreasury())
+  return (
+    <GovCard title="🏦 국고">
+      <DataView state={state} onRetry={reload}>
+        {(t) => (
+          <div className="grid gap-5 lg:grid-cols-[18rem_1fr]">
+            <div className="rounded-2xl bg-gov-blue p-5 text-white">
+              <p className="text-xs font-bold text-gov-gold">국고 잔액</p>
+              <p className="mt-1 text-3xl font-black">{won(t.balance)}</p>
+              <p className="mt-2 text-sm text-white/80">실물 예산 약 {won(Math.floor(t.balance / t.ratio))}</p>
+              <p className="mt-1 text-[11px] text-white/60">
+                국고 {t.ratio} : 실물 1 · 기본금 {won(t.base)}
+              </p>
+            </div>
+            <div>
+              {t.recent ? (
+                <>
+                  <h4 className="mb-1 text-sm font-black text-gray-600">최근 국고 거래 (은행 총재·교사만 보여요)</h4>
+                  <LedgerList items={t.recent.slice(0, 10)} perspective={{ kind: 'treasury' }} />
+                </>
+              ) : (
+                <p className="rounded-xl bg-gov-light p-4 text-sm text-gray-500">
+                  세금·벌금·상점 매출·수수료가 국고로 들어오고, 월급·이자·의뢰 보상·예산이 국고에서 나가요. 자세한 내역은 은행 총재가 관리해요.
+                </p>
+              )}
+            </div>
+          </div>
+        )}
+      </DataView>
+    </GovCard>
+  )
+}
+
+/** 예산안: 은행 총재 제출 → 국회 의결 → 교사 실물 구매 → 국고 집행 (D-020) */
+function BudgetPanel() {
+  const { can } = usePermissions()
+  const { state, reload } = useData(() => repo.getAssembly())
+  return (
+    <GovCard title="💰 예산안" right={can('treasury.manage') && <Link to="/gov/legislative" className="btn bg-gov-blue px-4 py-2 text-sm text-white">입법부에서 예산안 내기 →</Link>}>
+      <p className="mb-3 text-xs text-gray-500">은행 총재가 국고로 살 것을 적어 내면 국회가 표결해요. 가결되면 선생님이 실제로 사고 국고에서 집행해요.</p>
+      <DataView state={state} onRetry={reload}>
+        {(a) => {
+          const budgets = a.bills.filter((b) => b.change.kind === 'budget')
+          return budgets.length === 0 ? (
+            <Empty>아직 예산안이 없어요.</Empty>
+          ) : (
+            <ul className="divide-y divide-gray-100">
+              {budgets.map((b) => (
+                <li key={b.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                  <span>
+                    <b className="text-gov-blue">제{b.no}호 {b.title}</b>
+                  </span>
+                  <span className="flex items-center gap-2">
+                    <b>{won(b.change.kind === 'budget' ? b.change.total : 0)}</b>
+                    <Pill tone={b.status === 'executed' ? 'green' : b.status === 'failed' ? 'gray' : 'gold'}>
+                      {{ executed: '집행 완료', failed: '부결', passed: '가결 · 구매 대기', voting: '표결 중', tabled: '안건', withdrawn: '철회' }[b.status as string] ?? b.status}
+                    </Pill>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )
+        }}
+      </DataView>
+    </GovCard>
+  )
+}

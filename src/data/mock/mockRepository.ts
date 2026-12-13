@@ -1,8 +1,17 @@
-import { POLICY_DEFS, POLICY_KEYS, formatPolicy, type Policies, type PolicyKey } from '../policies'
+import { FINE_POLICY_KEYS, POLICY_DEFS, POLICY_KEYS, formatPolicy, type FinePolicyKey, type Policies, type PolicyKey } from '../policies'
 import { DataError, type DataRepository } from '../repository'
 import {
   PERMISSION_KEYS,
   TALENTS,
+  VOTE_LABEL,
+  type AssemblyView,
+  type Bill,
+  type BillView,
+  type Complaint,
+  type ExecutiveOrder,
+  type Poll,
+  type ProposeBillInput,
+  type VoteChoice,
   type AccountRef,
   type AdjustRequest,
   type LottoRound,
@@ -115,12 +124,7 @@ export class MockRepository implements DataRepository {
   }
 
   private permissionsOf(studentId: string): Permission[] {
-    const perms = new Set<Permission>()
-    for (const a of this.db.assignments) {
-      if (a.studentId !== studentId || a.endedAt) continue
-      this.db.positions.find((p) => p.id === a.positionId)?.permissions.forEach((p) => perms.add(p))
-    }
-    return [...perms]
+    return this.permissionsOfIn(this.db, studentId)
   }
 
   /** 교사 또는 해당 권한을 가진 학생 */
@@ -1091,6 +1095,750 @@ export class MockRepository implements DataRepository {
     if (this.db.laws.find((l) => l.id === id)?.kind === 'constitution') throw new DataError('invalid', '헌법은 지울 수 없어요.')
     this.mutate((db) => {
       db.laws = db.laws.filter((l) => l.id !== id)
+    })
+  }
+
+  // ───────────────────────── 4단계: 학민정부 ─────────────────────────
+
+  /** 대통령 = 법안 공포 권한을 가진 학생 (중립: 발의·투표·정당 없음 — D-017) */
+  private presidentIds(db: MockDb = this.db) {
+    return db.students.filter((st) => this.permissionsOfIn(db, st.id).includes('law.promulgate')).map((st) => st.id)
+  }
+
+  private permissionsOfIn(db: MockDb, studentId: string): Permission[] {
+    const perms = new Set<Permission>()
+    for (const a of db.assignments) {
+      if (a.studentId !== studentId || a.endedAt) continue
+      db.positions.find((p) => p.id === a.positionId)?.permissions.forEach((p) => perms.add(p))
+    }
+    return [...perms]
+  }
+
+  /** 투표권 있는 사람 = 재적 (대통령, 투표권 없음 제외) */
+  private voterIds(db: MockDb = this.db) {
+    const pres = new Set(this.presidentIds(db))
+    return db.students.filter((st) => !st.noVote && !pres.has(st.id)).map((st) => st.id)
+  }
+
+  private partyOf(db: MockDb, studentId: string) {
+    return db.parties.find((p) => p.members.includes(studentId))
+  }
+
+  private currentSession(db: MockDb = this.db) {
+    return db.sessions.find((s) => !s.closedAt)
+  }
+
+  private findBill(db: MockDb, id: string) {
+    const b = db.bills.find((x) => x.id === id)
+    if (!b) throw new DataError('invalid', '법안을 찾을 수 없어요.')
+    return b
+  }
+
+  /** 기한이 지난 것들: 공포 기한 → 자동 공포, 행정명령 기간 → 만료 */
+  private settleGov() {
+    const nowMs = Date.now()
+    const today = ymd(new Date())
+    const due = this.db.bills.some((b) => b.status === 'approved' && b.dueAt && new Date(b.dueAt).getTime() < nowMs)
+    const expired = this.db.orders.some((o) => o.status === 'active' && o.until < today)
+    if (!due && !expired) return
+    this.mutate((db) => {
+      for (const b of db.bills) {
+        if (b.status === 'approved' && b.dueAt && new Date(b.dueAt).getTime() < nowMs) this.applyBill(db, b, '자동 공포 (기한 경과)')
+      }
+      for (const o of db.orders) if (o.status === 'active' && o.until < today) o.status = 'expired'
+    })
+  }
+
+  /** 공포: 법전에 바로 반영 (당일 시행 — D-016) */
+  private applyBill(db: MockDb, b: Bill, by: string) {
+    const head = `제${b.no}호 법안 공포`
+    const c = b.change
+    const at = now()
+    if (c.kind === 'enact') {
+      const article = { id: newId(), title: c.articleTitle, text: c.text }
+      const law = c.lawId ? db.laws.find((l) => l.id === c.lawId) : undefined
+      if (law) {
+        law.articles.push(article)
+        law.revisions.push({ at, by, summary: `${head} (제정): ${c.articleTitle} 신설` })
+      } else {
+        db.laws.push({ id: newId(), kind: 'law', title: c.newLawTitle ?? b.title, articles: [article], revisions: [{ at, by, summary: `${head} (제정): 새 법률` }] })
+      }
+    } else if (c.kind === 'amend' || c.kind === 'repeal') {
+      const law = db.laws.find((l) => l.id === c.lawId)
+      const idx = law?.articles.findIndex((a) => a.id === c.articleId) ?? -1
+      if (law && idx >= 0) {
+        if (c.kind === 'amend') {
+          law.articles[idx] = { ...law.articles[idx], title: c.articleTitle, text: c.text }
+          law.revisions.push({ at, by, summary: `${head} (개정): ${c.articleTitle} — 이전: “${c.before.text}”` })
+        } else {
+          law.articles.splice(idx, 1)
+          law.revisions.push({ at, by, summary: `${head} (폐지): ${c.before.title} 삭제 — “${c.before.text}”` })
+        }
+      }
+    } else if (c.kind === 'policy') {
+      const before = db.policies[c.key]
+      db.policies[c.key] = c.to
+      for (const law of db.laws) {
+        if (law.articles.some((a) => a.text.includes(`{${c.key}}`))) {
+          law.revisions.push({ at, by, summary: `${head}: ${POLICY_DEFS[c.key].label} ${formatPolicy(c.key, before)} → ${formatPolicy(c.key, c.to)}` })
+        }
+      }
+    }
+    b.status = 'promulgated'
+    b.promulgatedAt = at
+    b.promulgatedBy = by
+  }
+
+  private billView(db: MockDb, b: Bill, s: Session | null): BillView {
+    const { votes, partyLines, ...rest } = b
+    const open = b.status === 'voting'
+    const me = s?.role === 'student' ? s.studentId : undefined
+    const myParty = me ? this.partyOf(db, me) : undefined
+    const myLine = myParty ? partyLines.find((l) => l.partyId === myParty.id)?.choice : undefined
+    return {
+      ...structuredClone(rest),
+      votes: open ? undefined : { ...votes },
+      myVote: me ? votes[me] : undefined,
+      votedCount: Object.keys(votes).length,
+      partyLines: partyLines.map((l) => ({
+        partyId: l.partyId,
+        partyName: db.parties.find((p) => p.id === l.partyId)?.name ?? '정당',
+        choice: !open || l.partyId === myParty?.id ? l.choice : undefined,
+      })),
+      myLine: myParty && myParty.leaderId !== me ? myLine : undefined,
+    }
+  }
+
+  async getAssembly(): Promise<AssemblyView> {
+    await delay()
+    const s = this.requireSession()
+    this.settleGov()
+    const db = this.db
+    const current = this.currentSession(db)
+    const me = s.role === 'student' ? s.studentId : undefined
+    const party = me ? this.partyOf(db, me) : undefined
+    return {
+      sessions: structuredClone(db.sessions),
+      current: current && structuredClone(current),
+      bills: [...db.bills].sort((a, b) => b.no - a.no).map((b) => this.billView(db, b, s)),
+      parties: structuredClone(db.parties),
+      voters: this.voterIds(db),
+      presidentIds: this.presidentIds(db),
+      myParty: party && {
+        party: structuredClone(party),
+        isLeader: party.leaderId === me,
+        lineUsedThisSession: db.bills.some((b) => b.sessionId === current?.id && b.partyLines.some((l) => l.partyId === party.id)),
+      },
+    }
+  }
+
+  async openSession(kind: 'regular' | 'special', title: string) {
+    await delay()
+    this.requirePermission('session.run')
+    const t = title.trim()
+    if (!t) throw new DataError('invalid', '회기 이름을 적어 주세요.')
+    if (this.db.bills.some((b) => b.status === 'voting')) throw new DataError('invalid', '표결 중인 법안을 먼저 마감하세요.')
+    this.mutate((db) => {
+      const at = now()
+      const prev = this.currentSession(db)
+      if (prev) prev.closedAt = at
+      const id = newId()
+      db.sessions.push({ id, kind, title: t, openedAt: at, minutes: '' })
+      // 계류 법안 이월
+      for (const b of db.bills) if (b.status === 'gathering' || b.status === 'tabled') b.sessionId = id
+    })
+  }
+
+  async saveMinutes(sessionId: string, text: string) {
+    await delay()
+    const s = this.requirePermission('minutes.write')
+    this.mutate((db) => {
+      const sess = db.sessions.find((x) => x.id === sessionId)
+      if (!sess) throw new DataError('invalid', '회기를 찾을 수 없어요.')
+      sess.minutes = text
+      sess.minutesBy = this.actorName(s)
+      sess.minutesAt = now()
+    })
+  }
+
+  async proposeBill(input: ProposeBillInput) {
+    await delay()
+    const s = this.requireStudent()
+    const db = this.db
+    const current = this.currentSession(db)
+    if (!current) throw new DataError('invalid', '열린 회기가 없어요.')
+    if (this.presidentIds(db).includes(s.studentId)) throw new DataError('forbidden', '대통령은 회의 진행자라 발의하지 않아요.')
+    if (!this.voterIds(db).includes(s.studentId)) throw new DataError('forbidden', '투표권이 있는 의원만 발의할 수 있어요.')
+    const title = input.title.trim()
+    const reason = input.reason.trim()
+    if (!title || !reason) throw new DataError('invalid', '법안 이름과 제안 이유를 적어 주세요.')
+
+    // 내용 확인 + 바뀌기 전 모습 채우기
+    const c = structuredClone(input.change)
+    let constitutional = false
+    const lawOf = (id: string) => {
+      const law = db.laws.find((l) => l.id === id)
+      if (!law) throw new DataError('invalid', '법률을 찾을 수 없어요.')
+      if (law.kind === 'constitution') constitutional = true
+      return law
+    }
+    const articleOf = (lawId: string, articleId: string) => {
+      const a = lawOf(lawId).articles.find((x) => x.id === articleId)
+      if (!a) throw new DataError('invalid', '조항을 찾을 수 없어요.')
+      return a
+    }
+    if (c.kind === 'enact') {
+      if (c.lawId) lawOf(c.lawId)
+      else if (!c.newLawTitle?.trim()) throw new DataError('invalid', '새 법률 이름을 적어 주세요.')
+      if (!c.articleTitle.trim() || !c.text.trim()) throw new DataError('invalid', '조항 제목과 내용을 적어 주세요.')
+    } else if (c.kind === 'amend') {
+      const a = articleOf(c.lawId, c.articleId)
+      if (!c.text.trim()) throw new DataError('invalid', '바뀐 내용을 적어 주세요.')
+      if (a.text === c.text && a.title === c.articleTitle) throw new DataError('invalid', '바뀐 곳이 없어요.')
+      c.before = { title: a.title, text: a.text }
+    } else if (c.kind === 'repeal') {
+      const a = articleOf(c.lawId, c.articleId)
+      c.before = { title: a.title, text: a.text }
+    } else if (c.kind === 'policy') {
+      const def = POLICY_DEFS[c.key]
+      if (!def) throw new DataError('invalid', '정책 값을 골라 주세요.')
+      if (!Number.isInteger(c.to) || c.to < def.min || c.to > def.max) throw new DataError('invalid', `${def.label}은(는) ${def.min}~${def.max} 사이 정수예요.`)
+      if (c.to === db.policies[c.key]) throw new DataError('invalid', '지금 값과 같아요.')
+      c.from = db.policies[c.key]
+    } else if (c.kind === 'budget') {
+      if (!this.permissionsOf(s.studentId).includes('treasury.manage')) throw new DataError('forbidden', '예산안은 은행 총재가 제출해요.')
+      c.items = c.items.map((it) => ({ name: it.name.trim(), amount: it.amount })).filter((it) => it.name)
+      if (c.items.length === 0 || c.items.some((it) => !isWholeWon(it.amount))) throw new DataError('invalid', '항목 이름과 금액(원)을 확인해 주세요.')
+      c.total = c.items.reduce((sum, it) => sum + it.amount, 0)
+    }
+
+    // 발의 요건 (D-017): 당대표 혼자 / 당원은 당대표 동의 포함 N명 / 무소속은 본인 포함 N명. 예산안은 은행 총재 혼자
+    const party = this.partyOf(db, s.studentId)
+    const voters = new Set(this.voterIds(db))
+    let cosignerIds = [...new Set(input.cosignerIds)].filter((id) => id !== s.studentId)
+    let ready = false
+    if (c.kind === 'budget' || party?.leaderId === s.studentId) {
+      cosignerIds = []
+      ready = true
+    } else {
+      if (cosignerIds.some((id) => !voters.has(id))) throw new DataError('invalid', '공동발의자는 투표권이 있는 의원이어야 해요.')
+      if (party) {
+        const need = db.policies['bill.partyMembers']
+        if (!cosignerIds.includes(party.leaderId)) throw new DataError('invalid', `당원 발의에는 당대표(${this.nameOf(db, party.leaderId)})의 동의가 필요해요.`)
+        if (cosignerIds.length + 1 < need) throw new DataError('invalid', `당원 발의는 본인 포함 ${need}명이 필요해요.`)
+      } else {
+        const need = db.policies['bill.independents']
+        if (cosignerIds.length + 1 < need) throw new DataError('invalid', `무소속 발의는 본인 포함 ${need}명이 필요해요.`)
+      }
+    }
+    return this.mutate((d) => {
+      const bill: Bill = {
+        id: newId(),
+        no: Math.max(0, ...d.bills.map((b) => b.no)) + 1,
+        sessionId: current.id,
+        title,
+        reason,
+        change: c,
+        proposerId: s.studentId,
+        cosigners: cosignerIds.map((studentId) => ({ studentId, status: 'requested' as const })),
+        status: ready ? 'tabled' : 'gathering',
+        constitutional,
+        createdAt: now(),
+        votes: {},
+        partyLines: [],
+      }
+      d.bills.push(bill)
+      return structuredClone(bill)
+    })
+  }
+
+  private nameOf(db: MockDb, id: string) {
+    return db.students.find((st) => st.id === id)?.name ?? '학생'
+  }
+
+  /** 공동발의가 다 모였는지 */
+  private cosignReady(db: MockDb, b: Bill) {
+    const agreed = b.cosigners.filter((c) => c.status === 'agreed').map((c) => c.studentId)
+    const party = this.partyOf(db, b.proposerId)
+    if (party) return agreed.includes(party.leaderId) && agreed.length + 1 >= db.policies['bill.partyMembers']
+    return agreed.length + 1 >= db.policies['bill.independents']
+  }
+
+  async respondCosign(billId: string, agree: boolean) {
+    await delay()
+    const s = this.requireStudent()
+    this.mutate((db) => {
+      const b = this.findBill(db, billId)
+      const c = b.cosigners.find((x) => x.studentId === s.studentId)
+      if (!c || b.status !== 'gathering') throw new DataError('invalid', '동의할 수 있는 법안이 아니에요.')
+      c.status = agree ? 'agreed' : 'declined'
+      if (this.cosignReady(db, b)) b.status = 'tabled'
+    })
+  }
+
+  async withdrawBill(billId: string) {
+    await delay()
+    const s = this.requireSession()
+    this.mutate((db) => {
+      const b = this.findBill(db, billId)
+      if (s.role === 'student' && b.proposerId !== s.studentId) throw new DataError('forbidden', '발의한 사람만 철회할 수 있어요.')
+      if (b.status !== 'gathering' && b.status !== 'tabled') throw new DataError('invalid', '표결 전에만 철회할 수 있어요.')
+      b.status = 'withdrawn'
+    })
+  }
+
+  async startVote(billId: string) {
+    await delay()
+    this.requirePermission('session.run')
+    this.mutate((db) => {
+      const b = this.findBill(db, billId)
+      if (b.status !== 'tabled') throw new DataError('invalid', '안건으로 올라온 법안만 표결할 수 있어요.')
+      b.status = 'voting'
+    })
+  }
+
+  async castVote(billId: string, choice: VoteChoice) {
+    await delay(60)
+    const s = this.requireStudent()
+    this.mutate((db) => {
+      const b = this.findBill(db, billId)
+      if (b.status !== 'voting') throw new DataError('invalid', '지금은 표결 중이 아니에요.')
+      if (!this.voterIds(db).includes(s.studentId)) throw new DataError('forbidden', '투표권이 없어요.')
+      const party = this.partyOf(db, s.studentId)
+      const line = party && b.partyLines.find((l) => l.partyId === party.id)
+      if (line && line.choice !== choice) throw new DataError('invalid', `${party.name} 당론(${VOTE_LABEL[line.choice]})에 따라야 해요.`)
+      b.votes[s.studentId] = choice
+    })
+  }
+
+  async adoptPartyLine(billId: string, choice: VoteChoice) {
+    await delay()
+    const s = this.requireStudent()
+    this.mutate((db) => {
+      const b = this.findBill(db, billId)
+      const party = this.partyOf(db, s.studentId)
+      if (!party || party.leaderId !== s.studentId) throw new DataError('forbidden', '당대표만 당론을 채택할 수 있어요.')
+      if (b.status !== 'voting') throw new DataError('invalid', '표결 중인 법안에만 당론을 정할 수 있어요.')
+      if (db.bills.some((x) => x.sessionId === b.sessionId && x.partyLines.some((l) => l.partyId === party.id))) {
+        throw new DataError('invalid', '이번 회기에는 당론을 이미 썼어요.')
+      }
+      b.partyLines.push({ partyId: party.id, choice, at: now() })
+      // 이미 던진 당원 표도 당론으로 바뀐다 — D-017
+      for (const m of party.members) if (m === s.studentId || b.votes[m]) b.votes[m] = choice
+    })
+  }
+
+  async closeVote(billId: string) {
+    await delay()
+    this.requirePermission('session.run')
+    return this.mutate((db) => {
+      const b = this.findBill(db, billId)
+      if (b.status !== 'voting') throw new DataError('invalid', '표결 중인 법안이 아니에요.')
+      const voters = this.voterIds(db)
+      const count = (c: VoteChoice) => voters.filter((v) => b.votes[v] === c).length
+      const yes = count('yes')
+      const no = count('no')
+      const abstain = count('abstain')
+      const passRate = b.constitutional ? 100 : db.policies['vote.passRate']
+      const present = yes + no + abstain
+      // 헌법은 재적 전원 찬성, 법률은 출석 대비 가결 기준 — D-015
+      const passed = b.constitutional ? voters.length > 0 && yes === voters.length : present > 0 && yes * 100 >= passRate * present
+      b.result = { yes, no, abstain, eligible: voters.length, passRate, passed, closedAt: now() }
+      b.status = passed ? 'passed' : 'failed'
+      return structuredClone(b)
+    })
+  }
+
+  async reviewBill(billId: string, ok: boolean, reason?: string) {
+    await delay()
+    this.requireTeacher()
+    this.mutate((db) => {
+      const b = this.findBill(db, billId)
+      if (b.status !== 'passed' || b.change.kind === 'budget') throw new DataError('invalid', '가결된 법안만 허가·반려할 수 있어요.')
+      if (ok) {
+        b.status = 'approved'
+        b.approvedAt = now()
+        b.dueAt = new Date(Date.now() + db.policies['promulgation.days'] * 86_400_000).toISOString()
+      } else {
+        if (!reason?.trim()) throw new DataError('invalid', '반려 사유(헌법 위배 내용)를 적어 주세요.')
+        b.status = 'returned'
+        b.returnReason = reason.trim()
+      }
+    })
+  }
+
+  async promulgateBill(billId: string) {
+    await delay()
+    const s = this.requirePermission('law.promulgate')
+    this.mutate((db) => {
+      const b = this.findBill(db, billId)
+      if (b.status !== 'approved') throw new DataError('invalid', '교사 허가를 받은 법안만 공포할 수 있어요.')
+      this.applyBill(db, b, s.role === 'teacher' ? '교사 (비상 공포)' : `대통령 ${s.name}`)
+    })
+  }
+
+  async vetoBill(billId: string, reason: string) {
+    await delay()
+    this.requirePermission('law.promulgate')
+    if (!this.db.settings.unlocks.veto) throw new DataError('forbidden', '거부권은 아직 법으로 도입되지 않았어요.')
+    if (!reason.trim()) throw new DataError('invalid', '거부 사유를 적어 주세요.')
+    this.mutate((db) => {
+      const b = this.findBill(db, billId)
+      if (b.status !== 'approved') throw new DataError('invalid', '공포를 기다리는 법안만 거부할 수 있어요.')
+      b.status = 'vetoed'
+      b.vetoReason = reason.trim()
+    })
+  }
+
+  async executeBudget(requestId: string, billId: string) {
+    await delay()
+    const s = this.requireTeacher()
+    if (isDuplicate(this.db, requestId)) return
+    this.mutate((db) => {
+      const b = this.findBill(db, billId)
+      if (b.change.kind !== 'budget' || b.status !== 'passed') throw new DataError('invalid', '가결된 예산안만 집행할 수 있어요.')
+      if (treasuryBalance(db) < b.change.total) throw new DataError('invalid', '국고가 모자라요.')
+      post(db, { requestId, from: { kind: 'treasury' }, to: { kind: 'issuance' }, amount: b.change.total, reason: `예산 집행: 제${b.no}호 ${b.title}`, category: 'budget', by: this.actorName(s) })
+      b.status = 'executed'
+      b.executedAt = now()
+    })
+  }
+
+  // ── 정당
+  async saveParty(p: { id?: string; name: string; color: string; leaderId: string }) {
+    await delay()
+    this.requireTeacher()
+    const name = p.name.trim()
+    if (!name) throw new DataError('invalid', '정당 이름을 적어 주세요.')
+    if (!this.voterIds().includes(p.leaderId)) throw new DataError('invalid', '당대표는 투표권이 있는 의원이어야 해요 (대통령 제외).')
+    this.mutate((db) => {
+      const other = db.parties.find((x) => x.id !== p.id && x.members.includes(p.leaderId))
+      if (other) throw new DataError('invalid', `그 학생은 이미 ${other.name} 소속이에요.`)
+      const prev = db.parties.find((x) => x.id === p.id)
+      if (prev) {
+        prev.name = name
+        prev.color = p.color
+        prev.leaderId = p.leaderId
+        if (!prev.members.includes(p.leaderId)) prev.members.push(p.leaderId)
+        prev.pending = prev.pending.filter((x) => x !== p.leaderId)
+      } else {
+        db.parties.push({ id: newId(), name, color: p.color, leaderId: p.leaderId, members: [p.leaderId], pending: [], createdAt: now() })
+      }
+    })
+  }
+
+  async deleteParty(partyId: string) {
+    await delay()
+    this.requireTeacher()
+    this.mutate((db) => {
+      db.parties = db.parties.filter((p) => p.id !== partyId)
+    })
+  }
+
+  async requestJoinParty(partyId: string) {
+    await delay()
+    const s = this.requireStudent()
+    this.mutate((db) => {
+      const p = db.parties.find((x) => x.id === partyId)
+      if (!p) throw new DataError('invalid', '정당을 찾을 수 없어요.')
+      if (!this.voterIds(db).includes(s.studentId)) throw new DataError('forbidden', '대통령은 정당에 들어가지 않아요.')
+      if (this.partyOf(db, s.studentId)) throw new DataError('invalid', '이미 정당에 들어가 있어요. 먼저 탈퇴하세요.')
+      for (const x of db.parties) x.pending = x.pending.filter((id) => id !== s.studentId)
+      p.pending.push(s.studentId)
+    })
+  }
+
+  async decideJoin(partyId: string, studentId: string, ok: boolean) {
+    await delay()
+    const s = this.requireSession()
+    this.mutate((db) => {
+      const p = db.parties.find((x) => x.id === partyId)
+      if (!p) throw new DataError('invalid', '정당을 찾을 수 없어요.')
+      if (s.role === 'student' && p.leaderId !== s.studentId) throw new DataError('forbidden', '당대표만 가입을 승인할 수 있어요.')
+      p.pending = p.pending.filter((id) => id !== studentId)
+      if (ok) {
+        if (this.partyOf(db, studentId)) throw new DataError('invalid', '그 학생은 이미 다른 정당 소속이에요.')
+        p.members.push(studentId)
+      }
+    })
+  }
+
+  async leaveParty(partyId: string, studentId?: string) {
+    await delay()
+    const s = this.requireSession()
+    this.mutate((db) => {
+      const p = db.parties.find((x) => x.id === partyId)
+      if (!p) throw new DataError('invalid', '정당을 찾을 수 없어요.')
+      const target = studentId ?? (s.role === 'student' ? s.studentId : '')
+      const self = s.role === 'student' && target === s.studentId
+      if (!self && s.role === 'student' && p.leaderId !== s.studentId) throw new DataError('forbidden', '당대표나 본인만 할 수 있어요.')
+      if (target === p.leaderId) throw new DataError('invalid', '당대표는 탈퇴할 수 없어요. 선생님이 당대표를 바꿔 주세요.')
+      p.members = p.members.filter((id) => id !== target)
+      p.pending = p.pending.filter((id) => id !== target)
+    })
+  }
+
+  // ── 행정부
+  async listOrders() {
+    await delay()
+    this.requireSession()
+    this.settleGov()
+    return structuredClone([...this.db.orders].sort((a, b) => b.no - a.no))
+  }
+
+  async issueOrder(o: Pick<ExecutiveOrder, 'title' | 'body' | 'until'> & { lawId: string; articleId: string }) {
+    await delay()
+    const s = this.requirePermission('gov.executiveOrder')
+    const law = this.db.laws.find((l) => l.id === o.lawId)
+    const art = law?.articles.find((a) => a.id === o.articleId)
+    if (!law || !art) throw new DataError('invalid', '근거 법 조항을 골라 주세요.')
+    if (!o.title.trim() || !o.body.trim()) throw new DataError('invalid', '제목과 내용을 적어 주세요.')
+    if (!o.until || o.until < ymd(new Date())) throw new DataError('invalid', '기간(끝나는 날)을 오늘 이후로 정해 주세요.')
+    this.mutate((db) => {
+      db.orders.push({
+        id: newId(),
+        no: Math.max(0, ...db.orders.map((x) => x.no)) + 1,
+        title: o.title.trim(),
+        body: o.body.trim(),
+        lawRef: { lawId: law.id, articleId: art.id, label: `${law.title} ${art.title}` },
+        issuedAt: now(),
+        until: o.until,
+        issuedBy: this.actorName(s),
+        status: 'active',
+      })
+    })
+  }
+
+  async revokeOrder(orderId: string, by: 'assembly' | 'court', reason: string) {
+    await delay()
+    if (by === 'court') this.requireTeacher()
+    else this.requirePermission('session.run')
+    if (!reason.trim()) throw new DataError('invalid', '사유를 적어 주세요.')
+    this.mutate((db) => {
+      const o = db.orders.find((x) => x.id === orderId)
+      if (!o || o.status !== 'active') throw new DataError('invalid', '시행 중인 행정명령이 아니에요.')
+      o.status = 'revoked'
+      o.revoked = { by, reason: reason.trim(), at: now() }
+    })
+  }
+
+  async listComplaints(): Promise<Complaint[]> {
+    await delay()
+    const s = this.requireSession()
+    return [...this.db.complaints]
+      .sort((a, b) => b.at.localeCompare(a.at))
+      .map(({ authorId, ...c }) => ({
+        ...structuredClone(c),
+        // 민원인 이름은 교사만 — D-018
+        authorName: s.role === 'teacher' ? this.nameOf(this.db, authorId) : undefined,
+        mine: s.role === 'student' && s.studentId === authorId,
+      }))
+  }
+
+  async postComplaint(c: Pick<Complaint, 'board' | 'title' | 'body'>) {
+    await delay()
+    const s = this.requireStudent()
+    if (!c.title.trim() || !c.body.trim()) throw new DataError('invalid', '제목과 내용을 적어 주세요.')
+    this.mutate((db) => {
+      db.complaints.push({ id: newId(), board: c.board, title: c.title.trim(), body: c.body.trim(), at: now(), authorId: s.studentId })
+    })
+  }
+
+  async answerComplaint(id: string, text: string) {
+    await delay()
+    const s = this.requirePermission('complaint.answer')
+    if (!text.trim()) throw new DataError('invalid', '답변을 적어 주세요.')
+    this.mutate((db) => {
+      const c = db.complaints.find((x) => x.id === id)
+      if (!c) throw new DataError('invalid', '민원을 찾을 수 없어요.')
+      let by = this.actorName(s)
+      if (s.role === 'student') {
+        const pos = db.assignments
+          .filter((a) => a.studentId === s.studentId && !a.endedAt)
+          .map((a) => db.positions.find((p) => p.id === a.positionId))
+          .find((p) => p && !p.isDuty && p.permissions.includes('complaint.answer'))
+        if (pos) by = `${s.name} (${pos.name})`
+      }
+      c.answer = { text: text.trim(), by, at: now() }
+    })
+  }
+
+  /** 내가 맡은 부처 직책 (시민의무 제외) */
+  private myOfficePositions(db: MockDb, studentId: string) {
+    return db.assignments
+      .filter((a) => a.studentId === studentId && !a.endedAt)
+      .map((a) => db.positions.find((p) => p.id === a.positionId))
+      .filter((p): p is Position => !!p && !p.isDuty && p.permissions.length > 0)
+  }
+
+  async listReports() {
+    await delay()
+    const s = this.requireSession()
+    const all = s.role === 'teacher' || this.permissionsOf(s.studentId).includes('gov.viewAllReports')
+    const mine = s.role === 'student' ? this.myOfficePositions(this.db, s.studentId) : []
+    const ids = new Set(mine.map((p) => p.id))
+    return {
+      reports: structuredClone(this.db.reports.filter((r) => all || ids.has(r.positionId)).sort((a, b) => b.at.localeCompare(a.at))),
+      myPositions: mine.map((p) => ({ id: p.id, name: p.name })),
+    }
+  }
+
+  async saveReport(positionId: string, text: string) {
+    await delay()
+    const s = this.requireStudent()
+    const pos = this.myOfficePositions(this.db, s.studentId).find((p) => p.id === positionId)
+    if (!pos) throw new DataError('forbidden', '맡고 있는 부처의 보고만 쓸 수 있어요.')
+    if (!text.trim()) throw new DataError('invalid', '보고 내용을 적어 주세요.')
+    const d = new Date()
+    d.setDate(d.getDate() - ((d.getDay() + 6) % 7))
+    const weekStart = ymd(d)
+    this.mutate((db) => {
+      const prev = db.reports.find((r) => r.positionId === positionId && r.weekStart === weekStart)
+      if (prev) Object.assign(prev, { text: text.trim(), by: s.name, at: now() })
+      else db.reports.push({ id: newId(), positionId, positionName: pos.name, weekStart, text: text.trim(), by: s.name, at: now() })
+    })
+  }
+
+  // ── 사법부
+  async listViolations() {
+    await delay()
+    const s = this.requireSession()
+    if (s.role === 'teacher') return structuredClone(this.db.violations)
+    const perms = this.permissionsOf(s.studentId)
+    return structuredClone(
+      this.db.violations.filter(
+        (v) => perms.includes('violation.review') || v.studentId === s.studentId || (perms.includes('violation.record') && v.recordedBy === s.name),
+      ),
+    )
+  }
+
+  async recordViolation(v: { studentId: string; fineKey: FinePolicyKey; note: string }) {
+    await delay()
+    const s = this.requirePermission('violation.record')
+    if (!FINE_POLICY_KEYS.includes(v.fineKey)) throw new DataError('invalid', '벌금 종류를 골라 주세요.')
+    this.mutate((db) => {
+      const st = this.findStudent(db, v.studentId)
+      const law = db.laws.find((l) => l.articles.some((a) => a.text.includes(`{${v.fineKey}}`)))
+      const art = law?.articles.find((a) => a.text.includes(`{${v.fineKey}}`))
+      db.violations.push({
+        id: newId(),
+        studentId: st.id,
+        studentName: st.name,
+        fineKey: v.fineKey,
+        amount: db.policies[v.fineKey],
+        lawLabel: law && art ? `${law.title} ${art.title}` : POLICY_DEFS[v.fineKey].label,
+        note: v.note.trim(),
+        recordedBy: this.actorName(s),
+        recordedAt: now(),
+        status: 'recorded',
+      })
+    })
+  }
+
+  async reviewViolations(ids: string[], ok: boolean, reason?: string) {
+    await delay()
+    const s = this.requirePermission('violation.review')
+    if (!ok && !reason?.trim()) throw new DataError('invalid', '빼는 사유를 적어 주세요.')
+    this.mutate((db) => {
+      for (const v of db.violations) {
+        if (!ids.includes(v.id) || v.status !== 'recorded') continue
+        v.reviewedBy = this.actorName(s)
+        if (ok) {
+          v.status = 'submitted'
+          v.submittedAt = now()
+        } else {
+          v.status = 'dismissed'
+          v.decidedAt = now()
+          v.dismissReason = `검사 확인: ${reason!.trim()}`
+        }
+      }
+    })
+  }
+
+  async decideViolations(ids: string[], ok: boolean, reason?: string) {
+    await delay()
+    const s = this.requireTeacher()
+    if (!ok && !reason?.trim()) throw new DataError('invalid', '기각 사유를 적어 주세요.')
+    return this.mutate((db) => {
+      let charged = 0
+      const skipped: string[] = []
+      for (const v of db.violations) {
+        if (!ids.includes(v.id) || (v.status !== 'submitted' && v.status !== 'recorded')) continue
+        if (!ok) {
+          v.status = 'dismissed'
+          v.decidedAt = now()
+          v.dismissReason = reason!.trim()
+          continue
+        }
+        if (studentBalance(db, v.studentId) - v.amount < -db.settings.minusLimit) {
+          skipped.push(v.studentName)
+          continue
+        }
+        post(db, { requestId: `fine-${v.id}`, from: studentRef(v.studentId), to: { kind: 'treasury' }, amount: v.amount, reason: `벌금: ${v.lawLabel}${v.note ? ` (${v.note})` : ''}`, category: 'fine', by: this.actorName(s) })
+        enforceArrears(db, v.studentId)
+        v.status = 'approved'
+        v.decidedAt = now()
+        charged += 1
+      }
+      return { charged, skipped }
+    })
+  }
+
+  // ── 여론조사
+  async listPolls(): Promise<Poll[]> {
+    await delay()
+    const s = this.requireSession()
+    const me = s.role === 'student' ? s.studentId : undefined
+    return [...this.db.polls]
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map(({ votes, ...p }) => {
+        const myVote = me !== undefined ? votes[me] : undefined
+        const show = p.closed || myVote !== undefined || s.role === 'teacher'
+        return {
+          ...structuredClone(p),
+          total: Object.keys(votes).length,
+          myVote,
+          counts: show ? p.options.map((_, i) => Object.values(votes).filter((v) => v === i).length) : undefined,
+        }
+      })
+  }
+
+  private requirePollAdmin() {
+    const s = this.requireSession()
+    if (s.role === 'teacher') return s
+    if (!this.permissionsOf(s.studentId).includes('gov.executiveOrder')) throw new DataError('forbidden', '여론조사는 선생님과 대통령이 열어요.')
+    return s
+  }
+
+  async createPoll(question: string, options: string[]) {
+    await delay()
+    const s = this.requirePollAdmin()
+    const q = question.trim()
+    const opts = options.map((o) => o.trim()).filter(Boolean)
+    if (!q || opts.length < 2 || opts.length > 6) throw new DataError('invalid', '질문과 보기 2~6개를 적어 주세요.')
+    this.mutate((db) => {
+      db.polls.push({ id: newId(), question: q, options: opts, createdBy: this.actorName(s), createdAt: now(), closed: false, votes: {} })
+    })
+  }
+
+  async votePoll(pollId: string, option: number) {
+    await delay(60)
+    const s = this.requireStudent()
+    this.mutate((db) => {
+      const p = db.polls.find((x) => x.id === pollId)
+      if (!p || p.closed) throw new DataError('invalid', '마감된 여론조사예요.')
+      if (p.votes[s.studentId] !== undefined) throw new DataError('invalid', '이미 응답했어요.')
+      if (!Number.isInteger(option) || option < 0 || option >= p.options.length) throw new DataError('invalid', '보기를 골라 주세요.')
+      p.votes[s.studentId] = option
+    })
+  }
+
+  async closePoll(pollId: string) {
+    await delay()
+    this.requirePollAdmin()
+    this.mutate((db) => {
+      const p = db.polls.find((x) => x.id === pollId)
+      if (p) p.closed = true
     })
   }
 

@@ -1,16 +1,15 @@
 // 학민 2027 도메인 타입
 // 마스터 플랜 v1.1 / decisions.md의 결정 번호(D-xxx)를 주석으로 남긴다.
 
-import type { PolicyKey, SalaryPolicyKey } from './policies'
+import type { FinePolicyKey, PolicyKey, SalaryPolicyKey } from './policies'
 
 /** 시스템이 할 수 있는 일. 목록은 코드에 고정한다 (D-003). */
 export const PERMISSIONS = {
   // 학민정부
   'law.promulgate': '법안 공포',
   'gov.executiveOrder': '행정명령 발령',
-  'gov.viewAllReports': '모든 부처 보고·민원 열람',
-  'bill.propose.solo': '1인 발의 (당대표)',
-  'party.adoptLine': '당론 채택',
+  'gov.viewAllReports': '모든 부처 보고 열람',
+  'complaint.answer': '민원 답변',
   'session.run': '회의 진행 (표결 시작·마감, 임시회 소집)',
   'minutes.write': '회의록 작성',
   'violation.record': '위반 기록',
@@ -38,8 +37,7 @@ export const PERMISSION_GROUPS: { name: string; keys: Permission[] }[] = [
       'law.promulgate',
       'gov.executiveOrder',
       'gov.viewAllReports',
-      'bill.propose.solo',
-      'party.adoptLine',
+      'complaint.answer',
       'session.run',
       'minutes.write',
       'violation.record',
@@ -431,4 +429,205 @@ export interface ClassGoals {
   totalSavings: number
   /** 마이너스 잔액 합계 (양수) */
   totalArrears: number
+}
+
+// ───────────────────────── 4단계: 학민정부 ─────────────────────────
+
+/** 정당 — D-017, D-020. 당대표는 1인 발의·당원 발의 동의·회기당 당론 채택 1회 */
+export interface Party {
+  id: string
+  name: string
+  color: string
+  leaderId: string
+  /** 당대표 포함 */
+  members: string[]
+  /** 가입 신청 (당대표가 승인) */
+  pending: string[]
+  createdAt: string
+}
+
+/** 회기: 월별 정기회 + 필요할 때 여는 임시회 — D-017 */
+export interface AssemblySession {
+  id: string
+  kind: 'regular' | 'special'
+  title: string
+  openedAt: string
+  closedAt?: string
+  /** 회의록 (기록자 1명이 쓰는 칸) — D-020 */
+  minutes: string
+  minutesBy?: string
+  minutesAt?: string
+}
+
+export type VoteChoice = 'yes' | 'no' | 'abstain'
+export const VOTE_LABEL: Record<VoteChoice, string> = { yes: '찬성', no: '반대', abstain: '기권' }
+
+/** 법안 내용 — D-015 (제정·개정·폐지·정책 값 변경) + D-020 (예산안) */
+export type BillChange =
+  | { kind: 'enact'; lawId?: string; newLawTitle?: string; articleTitle: string; text: string }
+  | { kind: 'amend'; lawId: string; articleId: string; articleTitle: string; text: string; before: { title: string; text: string } }
+  | { kind: 'repeal'; lawId: string; articleId: string; before: { title: string; text: string } }
+  | { kind: 'policy'; key: PolicyKey; from: number; to: number }
+  | { kind: 'budget'; items: { name: string; amount: number }[]; total: number }
+
+export const BILL_KIND_LABEL: Record<BillChange['kind'], string> = {
+  enact: '제정',
+  amend: '개정',
+  repeal: '폐지',
+  policy: '정책 값 변경',
+  budget: '예산안',
+}
+
+/**
+ * gathering 공동발의 모으는 중 → tabled 안건 → voting 표결 중 → passed 가결 / failed 부결
+ * 가결 → approved 교사 허가 / returned 교사 반려 → promulgated 공포 / vetoed 거부권
+ * 예산안: passed → executed 교사 구매·집행
+ */
+export type BillStatus = 'gathering' | 'tabled' | 'voting' | 'passed' | 'failed' | 'approved' | 'returned' | 'promulgated' | 'vetoed' | 'executed' | 'withdrawn'
+
+export interface Cosigner {
+  studentId: string
+  status: 'requested' | 'agreed' | 'declined'
+}
+
+export interface BillResult {
+  yes: number
+  no: number
+  abstain: number
+  /** 재적 (투표권 있는 사람) */
+  eligible: number
+  passRate: number
+  passed: boolean
+  closedAt: string
+}
+
+export interface Bill {
+  id: string
+  /** 법안 번호 (제N호) */
+  no: number
+  sessionId: string
+  title: string
+  reason: string
+  change: BillChange
+  proposerId: string
+  cosigners: Cosigner[]
+  status: BillStatus
+  /** 헌법 개정: 재적 전원 찬성 — D-015 */
+  constitutional: boolean
+  createdAt: string
+  votes: Record<string, VoteChoice>
+  partyLines: { partyId: string; choice: VoteChoice; at: string }[]
+  result?: BillResult
+  returnReason?: string
+  vetoReason?: string
+  approvedAt?: string
+  /** 공포 기한 (지나면 자동 공포) */
+  dueAt?: string
+  promulgatedAt?: string
+  promulgatedBy?: string
+  executedAt?: string
+}
+
+/** 화면에 보내는 법안. 표결 중에는 남의 표와 남의 당론 내용을 숨긴다 — D-017 */
+export interface BillView extends Omit<Bill, 'votes' | 'partyLines'> {
+  /** 마감 후에만 */
+  votes?: Record<string, VoteChoice>
+  myVote?: VoteChoice
+  votedCount: number
+  /** choice는 같은 당이거나 마감 후에만 */
+  partyLines: { partyId: string; partyName: string; choice?: VoteChoice }[]
+  /** 내가 당원이면, 내 당의 당론 (강제 선택) */
+  myLine?: VoteChoice
+}
+
+export interface AssemblyView {
+  sessions: AssemblySession[]
+  current?: AssemblySession
+  bills: BillView[]
+  parties: Party[]
+  /** 투표권 있는 학생 id (대통령·투표권 없음 제외) */
+  voters: string[]
+  presidentIds: string[]
+  /** 내가 당대표인 정당 / 이번 회기 당론을 이미 썼는지 */
+  myParty?: { party: Party; isLeader: boolean; lineUsedThisSession: boolean }
+}
+
+export interface ProposeBillInput {
+  title: string
+  reason: string
+  change: BillChange
+  cosignerIds: string[]
+}
+
+/** 행정명령 (공고형) — D-018 */
+export interface ExecutiveOrder {
+  id: string
+  no: number
+  title: string
+  body: string
+  lawRef: { lawId: string; articleId: string; label: string }
+  issuedAt: string
+  /** 이날까지 (포함) */
+  until: string
+  issuedBy: string
+  status: 'active' | 'expired' | 'revoked'
+  revoked?: { by: 'assembly' | 'court'; reason: string; at: string }
+}
+
+/** 민원 — D-018. 이름은 교사만 본다 */
+export interface Complaint {
+  id: string
+  board: 'president' | 'class'
+  title: string
+  body: string
+  at: string
+  /** 교사에게만 */
+  authorName?: string
+  mine?: boolean
+  answer?: { text: string; by: string; at: string }
+}
+
+/** 부처별 주간 보고 — D-018 */
+export interface WeeklyReport {
+  id: string
+  positionId: string
+  positionName: string
+  /** 그 주 월요일 */
+  weekStart: string
+  text: string
+  by: string
+  at: string
+}
+
+/** 위반 기록 → 검사 상신 → 교사 결재 — D-019 */
+export interface Violation {
+  id: string
+  studentId: string
+  studentName: string
+  fineKey: FinePolicyKey
+  /** 기록할 때의 벌금액 */
+  amount: number
+  lawLabel: string
+  note: string
+  recordedBy: string
+  recordedAt: string
+  status: 'recorded' | 'submitted' | 'approved' | 'dismissed'
+  reviewedBy?: string
+  submittedAt?: string
+  decidedAt?: string
+  dismissReason?: string
+}
+
+/** 여론조사 — D-020 */
+export interface Poll {
+  id: string
+  question: string
+  options: string[]
+  createdBy: string
+  createdAt: string
+  closed: boolean
+  total: number
+  /** 내가 투표했거나 마감 후에만 */
+  counts?: number[]
+  myVote?: number
 }

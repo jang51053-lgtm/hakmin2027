@@ -31,6 +31,9 @@ export const POLICY_DEFS = {
   'bill.partyMembers': { label: '당원 공동발의 인원', unit: '명', default: 2, min: 1, max: 30 },
   'bill.independents': { label: '무소속 공동발의 인원', unit: '명', default: 3, min: 1, max: 30 },
   'promulgation.days': { label: '공포 기한', unit: '일', default: 3, min: 1, max: 30 },
+  'fine.duty': { label: '벌금: 시민의무 불이행', unit: '원', default: 1000, min: 0, max: 100000 },
+  'fine.homework': { label: '벌금: 숙제 미제출', unit: '원', default: 1000, min: 0, max: 100000 },
+  'fine.rule': { label: '벌금: 생활 규칙 위반', unit: '원', default: 2000, min: 0, max: 100000 },
 } as const satisfies Record<string, PolicyDef>
 
 export type PolicyKey = keyof typeof POLICY_DEFS
@@ -69,3 +72,7 @@ export function splitLawText(text: string): LawTextPart[] {
   if (last < text.length) parts.push({ kind: 'text', text: text.slice(last) })
   return parts
 }
+
+/** 벌금 종류 = 정책 값 (D-019: 근거 조항을 고르면 벌금액은 법에서 정해진다) */
+export const FINE_POLICY_KEYS = ['fine.duty', 'fine.homework', 'fine.rule'] as const
+export type FinePolicyKey = (typeof FINE_POLICY_KEYS)[number]

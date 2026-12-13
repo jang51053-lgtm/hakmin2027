@@ -1,5 +1,14 @@
-import type { Policies, PolicyKey } from './policies'
+import type { FinePolicyKey, Policies, PolicyKey } from './policies'
 import type {
+  AssemblyView,
+  Bill,
+  Complaint,
+  ExecutiveOrder,
+  Poll,
+  ProposeBillInput,
+  Violation,
+  VoteChoice,
+  WeeklyReport,
   AdjustRequest,
   ClassGoals,
   InterestStatus,
@@ -132,6 +141,57 @@ export interface DataRepository {
   /** 장 진행: 마감 → 오전장 → 오후장 → 마감(정산) */
   advanceMarket(): Promise<MarketState>
   saveStock(s: Pick<Stock, 'id' | 'name' | 'icon' | 'desc' | 'vol' | 'dividend'>): Promise<void>
+
+  // ── 4단계: 학민정부
+  // 국회 (D-015, D-017)
+  getAssembly(): Promise<AssemblyView>
+  /** 새 회기 (정기회는 월별, 임시회는 필요할 때). 계류 법안은 새 회기로 넘어간다 */
+  openSession(kind: 'regular' | 'special', title: string): Promise<void>
+  saveMinutes(sessionId: string, text: string): Promise<void>
+  proposeBill(input: ProposeBillInput): Promise<Bill>
+  respondCosign(billId: string, agree: boolean): Promise<void>
+  withdrawBill(billId: string): Promise<void>
+  startVote(billId: string): Promise<void>
+  castVote(billId: string, choice: VoteChoice): Promise<void>
+  adoptPartyLine(billId: string, choice: VoteChoice): Promise<void>
+  closeVote(billId: string): Promise<Bill>
+  /** 교사(헌법재판관): 허가 또는 사유를 적어 반려 */
+  reviewBill(billId: string, ok: boolean, reason?: string): Promise<void>
+  promulgateBill(billId: string): Promise<void>
+  vetoBill(billId: string, reason: string): Promise<void>
+  /** 가결된 예산안을 교사가 실물로 구매하고 국고에서 집행 */
+  executeBudget(requestId: string, billId: string): Promise<void>
+
+  // 정당 (D-017, D-020)
+  saveParty(p: { id?: string; name: string; color: string; leaderId: string }): Promise<void>
+  deleteParty(partyId: string): Promise<void>
+  requestJoinParty(partyId: string): Promise<void>
+  decideJoin(partyId: string, studentId: string, ok: boolean): Promise<void>
+  leaveParty(partyId: string, studentId?: string): Promise<void>
+
+  // 행정부 (D-018)
+  listOrders(): Promise<ExecutiveOrder[]>
+  issueOrder(o: Pick<ExecutiveOrder, 'title' | 'body' | 'until'> & { lawId: string; articleId: string }): Promise<void>
+  revokeOrder(orderId: string, by: 'assembly' | 'court', reason: string): Promise<void>
+  listComplaints(): Promise<Complaint[]>
+  postComplaint(c: Pick<Complaint, 'board' | 'title' | 'body'>): Promise<void>
+  answerComplaint(id: string, text: string): Promise<void>
+  listReports(): Promise<{ reports: WeeklyReport[]; myPositions: { id: string; name: string }[] }>
+  saveReport(positionId: string, text: string): Promise<void>
+
+  // 사법부 (D-019)
+  listViolations(): Promise<Violation[]>
+  recordViolation(v: { studentId: string; fineKey: FinePolicyKey; note: string }): Promise<void>
+  /** 검사: 상신하거나(ok) 기록 오류로 빼기 */
+  reviewViolations(ids: string[], ok: boolean, reason?: string): Promise<void>
+  /** 교사 일괄 결재: 벌금 부과 (잔액이 모자라면 체납) */
+  decideViolations(ids: string[], ok: boolean, reason?: string): Promise<{ charged: number; skipped: string[] }>
+
+  // 여론조사 (D-020)
+  listPolls(): Promise<Poll[]>
+  createPoll(question: string, options: string[]): Promise<void>
+  votePoll(pollId: string, option: number): Promise<void>
+  closePoll(pollId: string): Promise<void>
 
   // ── 학년도와 데이터 (D-004)
   exportData(): Promise<string>

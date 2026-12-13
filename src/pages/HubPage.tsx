@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom'
 import { useAuth } from '../auth/useAuth'
+import { OrderNotice } from '../components/OrderNotice'
 import { UserChip } from '../components/UserChip'
 import { DataView } from '../components/DataView'
 import { repo } from '../data'
@@ -67,6 +68,7 @@ export function HubPage() {
         </div>
 
         {session?.role === 'student' && <AccountNotice />}
+        <OrderNotice />
 
         {isTeacher && (
           <Link
