@@ -1,6 +1,7 @@
 import type { FinePolicyKey, Policies, PolicyKey } from './policies'
 import type {
   GrowthBoard,
+  GrowthStamp,
   Praise,
   StampResult,
   Talent,
@@ -207,6 +208,10 @@ export interface DataRepository {
   giveMission(studentIds: string[], note: string): Promise<StampResult>
   /** 재능: 학생은 비어 있을 때 한 번, 교사는 언제든 */
   setTalent(studentId: string, talent: Talent): Promise<void>
+  /** 교사: 한 학생의 칸 기록 */
+  listStamps(studentId: string): Promise<GrowthStamp[]>
+  /** 교사: 잘못 채운 칸 되돌리기 (마지막 레벨업 뒤의 칸만) */
+  undoStamp(stampId: string): Promise<void>
   listPraise(): Promise<Praise[]>
   postPraise(toId: string, text: string): Promise<void>
   deletePraise(id: string): Promise<void>

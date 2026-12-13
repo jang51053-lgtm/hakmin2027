@@ -837,6 +837,8 @@ export class MockRepository implements DataRepository {
   async closeQuest(questId: string) {
     await delay()
     this.canManageQuest(this.findQuest(this.db, questId))
+    const waiting = this.findQuest(this.db, questId).entries.filter((e) => e.status === 'submitted').length
+    if (waiting > 0) throw new DataError('invalid', `확인 대기 ${waiting}건을 먼저 판정해 주세요.`)
     this.mutate((db) => {
       const q = this.findQuest(db, questId)
       for (const e of q.entries) {
@@ -1969,6 +1971,30 @@ export class MockRepository implements DataRepository {
         if (st.talent) throw new DataError('invalid', '재능은 한 번 정하면 선생님만 바꿀 수 있어요.')
       }
       st.talent = talent
+    })
+  }
+
+  async listStamps(studentId: string): Promise<GrowthStamp[]> {
+    await delay()
+    this.requireTeacher()
+    this.findStudent(this.db, studentId)
+    return structuredClone(this.db.stamps.filter((x) => x.studentId === studentId).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 30))
+  }
+
+  /** 잘못 채운 칸 되돌리기: 마지막 레벨업 뒤에 채운 칸만 (보상이 이미 나간 칸은 그대로) */
+  async undoStamp(stampId: string) {
+    await delay()
+    this.requireTeacher()
+    this.mutate((db) => {
+      const st = db.stamps.find((x) => x.id === stampId)
+      if (!st) throw new DataError('invalid', '기록을 찾을 수 없어요.')
+      const lastUp = db.stamps.filter((x) => x.studentId === st.studentId && x.levelUp).sort((a, b) => b.at.localeCompare(a.at))[0]
+      const g = db.growth[st.studentId]
+      if (st.levelUp || (lastUp && st.at <= lastUp.at) || !g || g.filled < 1) {
+        throw new DataError('invalid', '레벨업에 쓰인 칸은 되돌릴 수 없어요.')
+      }
+      g.filled -= 1
+      db.stamps = db.stamps.filter((x) => x.id !== stampId)
     })
   }
 

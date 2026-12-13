@@ -29,8 +29,9 @@ export function GovSpace() {
 
   return (
     <div className="min-h-dvh bg-gov-light text-gray-800">
-      <header className="sticky top-0 z-20 bg-gov-blue text-white shadow-lg">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6 lg:px-8">
+      <div className="sticky top-0 z-20 shadow-lg">
+      <header className="bg-gov-blue text-white">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 py-2.5 sm:gap-3 sm:px-6 sm:py-4 lg:px-8">
           <div className="flex items-center gap-3">
             <div className="rounded-lg bg-white/10 p-2 text-xl">🏛️</div>
             <div>
@@ -43,14 +44,14 @@ export function GovSpace() {
         </div>
       </header>
 
-      <nav className="sticky top-[76px] z-10 border-b border-gray-200 bg-white shadow-sm">
+      <nav className="border-b border-gray-200 bg-white">
         <div className="scrollbar-hide mx-auto flex max-w-7xl gap-6 overflow-x-auto whitespace-nowrap px-4 sm:px-6 lg:px-8">
           {TABS.map((t) => (
             <NavLink
               key={t.id}
               to={`/gov/${t.id}`}
               className={({ isActive }) =>
-                `flex items-center gap-1.5 border-b-4 px-2 py-4 text-base font-bold transition-colors sm:text-lg ${
+                `flex items-center gap-1.5 border-b-4 px-2 py-3 text-base font-bold sm:py-4 transition-colors sm:text-lg ${
                   isActive ? 'border-gov-blue text-gov-blue' : 'border-transparent text-gray-500 hover:text-gov-blue'
                 }`
               }
@@ -62,6 +63,7 @@ export function GovSpace() {
           ))}
         </div>
       </nav>
+      </div>
 
       <main className="mx-auto w-full max-w-7xl space-y-6 px-4 py-8 sm:px-6 lg:px-8">
         <OrderNotice />

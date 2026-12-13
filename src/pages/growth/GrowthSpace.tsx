@@ -17,6 +17,7 @@ export function GrowthSpace() {
   const { state, reload } = useData(() => repo.getGrowthBoard())
   const [tool, setTool] = useState<'attendance' | 'homework' | 'mission' | null>(null)
   const [party, setParty] = useState<StampResult['levelUps'] | null>(null)
+  const [history, setHistory] = useState<{ id: string; name: string } | null>(null)
   const toast = useToast()
   const done = (r: StampResult) => {
     setTool(null)
@@ -62,13 +63,21 @@ export function GrowthSpace() {
               {studentId && <MyCard b={b} studentId={studentId} onDone={reload} />}
               <section>
                 <h2 className="mb-3 text-lg font-black text-wood-d">🪵 우리 반 성장판</h2>
+                {isTeacher && <p className="-mt-2 mb-3 text-xs text-wood/70">카드를 누르면 칸 기록을 보고 잘못 채운 칸을 되돌릴 수 있어요.</p>}
                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                   {b.cards.map((c) => (
-                    <GrowthCardView key={c.studentId} card={c} slots={b.slots} />
+                    isTeacher ? (
+                      <button key={c.studentId} className="text-left transition hover:-translate-y-0.5" onClick={() => setHistory({ id: c.studentId, name: c.name })} title="칸 기록 보기">
+                        <GrowthCardView card={c} slots={b.slots} />
+                      </button>
+                    ) : (
+                      <GrowthCardView key={c.studentId} card={c} slots={b.slots} />
+                    )
                   ))}
                 </div>
               </section>
               <PraiseBoard students={b.cards.map((c) => ({ id: c.studentId, name: c.name }))} />
+              {history && <HistoryModal student={history} onClose={() => setHistory(null)} onChange={reload} />}
               {tool && <StampModal kind={tool} b={b} onClose={() => setTool(null)} onDone={done} />}
             </>
           )}
@@ -291,5 +300,54 @@ function PraiseBoard({ students }: { students: { id: string; name: string }[] })
       </DataView>
       <Toast text={toast.text} />
     </WoodBox>
+  )
+}
+
+/** 교사: 한 학생의 칸 기록과 되돌리기 */
+function HistoryModal({ student, onClose, onChange }: { student: { id: string; name: string }; onClose: () => void; onChange: () => void }) {
+  const { state, reload } = useData(() => repo.listStamps(student.id), [student.id])
+  const { run, busy, error } = useAction()
+  return (
+    <Modal title={`${student.name} 칸 기록`} onClose={onClose}>
+      <p className="mb-2 text-xs text-gray-500">마지막 레벨업 뒤에 채운 칸만 되돌릴 수 있어요. 이미 나간 레벨업 보상은 그대로예요.</p>
+      <ErrorText>{error}</ErrorText>
+      <DataView state={state} onRetry={reload}>
+        {(list) =>
+          list.length === 0 ? (
+            <p className="py-4 text-center text-sm text-gray-400">기록이 없어요.</p>
+          ) : (
+            <ul className="max-h-80 space-y-1 overflow-y-auto text-sm">
+              {list.map((s) => (
+                <li key={s.id} className="flex items-center justify-between gap-2 rounded-lg bg-wood-t px-3 py-1.5">
+                  <span>
+                    {STAMP_LABEL[s.kind]}
+                    {s.note && <span className="text-xs text-gray-500"> · {s.note}</span>}
+                    {s.levelUp && <b className="ml-1 text-amber-700">🎉 {s.levelUp}레벨</b>}
+                    <span className="ml-1 text-xs text-gray-400">
+                      {shortDate(s.at)} · {s.by}
+                    </span>
+                  </span>
+                  {!s.levelUp && (
+                    <button
+                      className="shrink-0 text-xs text-red-600 underline disabled:opacity-40"
+                      disabled={busy}
+                      onClick={() =>
+                        confirm(`${STAMP_LABEL[s.kind]} 칸을 되돌릴까요?`) &&
+                        run(() => repo.undoStamp(s.id), () => {
+                          reload()
+                          onChange()
+                        })
+                      }
+                    >
+                      되돌리기
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )
+        }
+      </DataView>
+    </Modal>
   )
 }

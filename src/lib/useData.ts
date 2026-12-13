@@ -1,4 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { DataError } from '../data/repository'
+
+/** 읽다가 로그인이 끊긴 것을 알게 되면 알린다 (AuthProvider가 로그인 화면으로 보낸다) */
+export const AUTH_EXPIRED = 'hakmin:auth-expired'
 
 export type DataState<T> =
   | { status: 'loading' }
@@ -23,7 +27,10 @@ export function useData<T>(load: () => Promise<T>, deps: unknown[] = []) {
     loadRef
       .current()
       .then((data) => aliveRef.current && setState({ status: 'ok', data }))
-      .catch((error: Error) => aliveRef.current && setState({ status: 'error', error }))
+      .catch((error: Error) => {
+        if (error instanceof DataError && error.code === 'auth') window.dispatchEvent(new Event(AUTH_EXPIRED))
+        if (aliveRef.current) setState({ status: 'error', error })
+      })
   }, [])
 
   useEffect(() => {
