@@ -1,0 +1,83 @@
+@import "tailwindcss";
+
+/*
+  디자인 토큰
+  - 학민정부: v2026 정부 앱 (남색 머리, 금색 포인트, 연회색 바탕)
+  - 학민증권: v2026 증권 앱 라이트 테마 (녹색 브랜드, 상승 빨강 / 하락 파랑)
+  - 성장: 오프라인 환경판의 나무 느낌
+*/
+@theme {
+  --font-sans: "Noto Sans KR", system-ui, sans-serif;
+
+  --color-gov-blue: #002244;
+  --color-gov-gold: #d4af37;
+  --color-gov-light: #f4f7f9;
+
+  --color-stock-bg: #f2f4f6;
+  --color-stock-sub: #f7f8fa;
+  --color-stock-sub2: #eef0f3;
+  --color-stock-line: #e5e8eb;
+  --color-stock-ink: #191f28;
+  --color-stock-ink2: #4e5968;
+  --color-stock-ink3: #6b7684;
+  --color-stock-ink4: #8b95a1;
+  --color-brand: #00a862;
+  --color-brand-d: #008a50;
+  --color-brand-t: #e8f7ef;
+  --color-brand-line: #bfe9d3;
+  --color-up: #e42939;
+  --color-down: #1f6fe5;
+
+  --color-wood: #6b4a2f;
+  --color-wood-d: #4a3220;
+  --color-wood-t: #f6eee4;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  color: var(--color-stock-ink);
+  background: var(--color-stock-bg);
+}
+
+.scrollbar-hide::-webkit-scrollbar { display: none; }
+.scrollbar-hide { -ms-overflow-style: none; scrollbar-width: none; }
+
+/* v2026 증권 앱의 카드 */
+.card {
+  background: #fff;
+  border: 1px solid #e8ebee;
+  border-radius: 1.25rem;
+  box-shadow: 0 1px 3px rgba(25, 31, 40, 0.04), 0 6px 20px rgba(25, 31, 40, 0.04);
+}
+
+/* v2026 증권 앱의 녹색 계좌 카드 */
+.acct-hero {
+  background: linear-gradient(135deg, #00a862, #00c27a);
+  color: #fff;
+  border-radius: 1.25rem;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  border-radius: 0.75rem;
+  font-weight: 700;
+  transition: transform 0.15s, box-shadow 0.15s, filter 0.15s;
+  cursor: pointer;
+}
+.btn:hover:not(:disabled) { transform: translateY(-1px); }
+.btn:active:not(:disabled) { transform: scale(0.97); }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.field {
+  width: 100%;
+  background: #f7f8fa;
+  border: 1px solid #e5e8eb;
+  border-radius: 0.9rem;
+  padding: 0.85rem 1rem;
+  font-size: 0.95rem;
+}
+.field:focus { outline: 2px solid var(--color-brand); outline-offset: -1px; }

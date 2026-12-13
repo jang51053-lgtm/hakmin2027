@@ -1,0 +1,112 @@
+import { Link } from 'react-router-dom'
+import { useAuth } from '../auth/useAuth'
+import { UserChip } from '../components/UserChip'
+import { DataView } from '../components/DataView'
+import { repo } from '../data'
+import { won } from '../lib/format'
+import { useData } from '../lib/useData'
+
+/** 로그인 후 공간 선택 (D-002, D-023, D-025) */
+export function HubPage() {
+  const { session } = useAuth()
+  const isTeacher = session?.role === 'teacher'
+
+  const spaces = [
+    {
+      to: '/gov',
+      icon: '🏛️',
+      title: '학민정부',
+      desc: '법전 · 의회 · 행정부 · 사법부',
+      cls: 'bg-gov-blue text-white',
+      sub: 'text-gov-gold',
+    },
+    {
+      to: '/stock',
+      icon: '📈',
+      title: '학민증권',
+      desc: '내 계좌 · 주식 · 상점 · 의뢰',
+      cls: 'bg-gradient-to-br from-brand to-[#00c27a] text-white',
+      sub: 'text-white/85',
+    },
+    {
+      to: '/growth',
+      icon: '🌱',
+      title: '성장',
+      desc: '성장 카드 · 캐릭터 · 칭찬',
+      cls: 'bg-wood text-white',
+      sub: 'text-wood-t/90',
+    },
+  ]
+
+  return (
+    <div className="min-h-dvh bg-gov-light">
+      <header className="bg-gov-blue text-white">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-4">
+          <div>
+            <h1 className="text-xl font-black">학민 2027</h1>
+            <p className="text-xs font-medium text-gov-gold">어디로 갈까요?</p>
+          </div>
+          <UserChip tone="gov" />
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-5xl space-y-6 px-4 py-8">
+        <div className="grid gap-4 sm:grid-cols-3">
+          {spaces.map((s) => (
+            <Link
+              key={s.to}
+              to={s.to}
+              className={`group rounded-3xl p-6 shadow-lg transition hover:-translate-y-1 hover:shadow-xl ${s.cls}`}
+            >
+              <div className="text-4xl">{s.icon}</div>
+              <h2 className="mt-4 text-2xl font-black">{s.title}</h2>
+              <p className={`mt-1 text-sm font-medium ${s.sub}`}>{s.desc}</p>
+              <p className="mt-6 text-sm font-bold opacity-80 transition group-hover:opacity-100">들어가기 →</p>
+            </Link>
+          ))}
+        </div>
+
+        {isTeacher && (
+          <Link
+            to="/admin"
+            className="flex items-center justify-between rounded-2xl border border-stock-line bg-white px-5 py-4 font-bold text-stock-ink shadow-sm transition hover:border-gov-blue"
+          >
+            <span>👩‍🏫 교사 관리 — 학생과 직책 · 법과 설정 · 학년도와 데이터</span>
+            <span aria-hidden>→</span>
+          </Link>
+        )}
+
+        <ClassGoals />
+      </main>
+    </div>
+  )
+}
+
+/** 학급 공동 목표 (가볍게, D-020). 지금은 국고만, 나머지는 기능이 생기면 채운다. */
+function ClassGoals() {
+  const { state, reload } = useData(() => repo.getTreasury())
+  return (
+    <section className="card p-5">
+      <h3 className="text-sm font-black text-gov-blue">우리 반 공동 목표</h3>
+      <DataView state={state} onRetry={reload}>
+        {(t) => (
+          <div className="mt-3 grid gap-3 sm:grid-cols-3">
+            <Stat label="국고 잔액" value={won(t.balance)} hint={`실물 예산 약 ${won(Math.floor(t.balance / t.ratio))}`} />
+            <Stat label="학급 총 저축액" value="—" hint="정기예금이 생기면 표시" />
+            <Stat label="학급 전체 체납액" value="—" hint="체납 기능이 생기면 표시" />
+          </div>
+        )}
+      </DataView>
+    </section>
+  )
+}
+
+function Stat({ label, value, hint }: { label: string; value: string; hint: string }) {
+  return (
+    <div className="rounded-2xl bg-stock-sub p-4">
+      <p className="text-xs font-bold text-stock-ink3">{label}</p>
+      <p className="mt-1 text-xl font-black text-stock-ink">{value}</p>
+      <p className="mt-1 text-[11px] text-stock-ink4">{hint}</p>
+    </div>
+  )
+}

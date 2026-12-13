@@ -1,0 +1,44 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+
+export type DataState<T> =
+  | { status: 'loading' }
+  | { status: 'error'; error: Error }
+  | { status: 'ok'; data: T }
+
+/**
+ * 화면을 열 때 필요한 것만 한 번 읽는다 (D-007 원칙 1).
+ * 태블릿을 덮었다가 다시 열면(화면이 다시 보이면) 한 번 새로 읽는다 (원칙 3).
+ * 실패는 빈 데이터가 아니라 'error' 상태로 돌려준다 (원칙 4).
+ */
+export function useData<T>(load: () => Promise<T>, deps: unknown[] = []) {
+  const [state, setState] = useState<DataState<T>>({ status: 'loading' })
+  const loadRef = useRef(load)
+  const aliveRef = useRef(true)
+
+  useEffect(() => {
+    loadRef.current = load
+  })
+
+  const reload = useCallback(() => {
+    loadRef
+      .current()
+      .then((data) => aliveRef.current && setState({ status: 'ok', data }))
+      .catch((error: Error) => aliveRef.current && setState({ status: 'error', error }))
+  }, [])
+
+  useEffect(() => {
+    aliveRef.current = true
+    reload()
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') reload()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      aliveRef.current = false
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- 호출하는 쪽이 넘긴 deps가 바뀔 때만 다시 읽는다
+  }, deps)
+
+  return { state, reload }
+}
