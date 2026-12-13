@@ -15,11 +15,14 @@ export function UserChip({ tone }: { tone: 'gov' | 'stock' | 'wood' | 'admin' })
       <Link to="/" className={`btn border px-3 py-1.5 text-xs ${chip}`}>
         🏠 공간 선택
       </Link>
-      <span className={`hidden rounded-lg border px-3 py-1.5 text-xs font-bold sm:inline-block ${chip}`}>
-        {session.role === 'teacher' ? '👩‍🏫 ' : '🙂 '}
-        {session.name}
-        {session.role === 'student' && <span className="opacity-70"> ({session.loginId})</span>}
-      </span>
+      {session.role === 'student' ? (
+        <Link to="/me" title="내 정보 (비밀번호·PIN·직책)" className={`btn border px-3 py-1.5 text-xs ${chip}`}>
+          🙂 {session.name}
+          <span className="hidden opacity-70 sm:inline">({session.loginId})</span>
+        </Link>
+      ) : (
+        <span className={`hidden rounded-lg border px-3 py-1.5 text-xs font-bold sm:inline-block ${chip}`}>👩‍🏫 {session.name}</span>
+      )}
       <button
         className={`btn border px-3 py-1.5 text-xs ${chip}`}
         onClick={async () => {

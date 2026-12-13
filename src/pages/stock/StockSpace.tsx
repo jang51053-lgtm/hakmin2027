@@ -4,8 +4,8 @@ import { DataView } from '../../components/DataView'
 import { Planned } from '../../components/Planned'
 import { UserChip } from '../../components/UserChip'
 import { repo } from '../../data'
-import type { LedgerTransaction } from '../../data/types'
-import { shortDate, signedWon, won } from '../../lib/format'
+import { LedgerList } from '../../components/Ledger'
+import { won } from '../../lib/format'
 import { useData } from '../../lib/useData'
 
 /** 학민증권 (v2026 증권 앱 라이트 테마 유지: 녹색 브랜드, 상승 빨강 / 하락 파랑) */
@@ -96,7 +96,7 @@ function MyAccount() {
   if (session?.role !== 'student') {
     return (
       <div className="card p-6 text-center text-stock-ink3">
-        선생님 계정에는 개인 지갑이 없어요. 국고와 학생 계좌 관리는 은행 기능에서 다룰 예정이에요.
+        선생님 계정에는 개인 지갑이 없어요. 학생 지갑과 지급·회수는 교사 관리 › 학생과 직책에서 해요.
       </div>
     )
   }
@@ -112,7 +112,14 @@ function StudentAccount({ studentId, name }: { studentId: string; name: string }
           <div className="acct-hero p-5">
             <p className="text-xs font-bold opacity-90">{name}님의 계좌 · 자유입출금</p>
             <DataView state={state} onRetry={reload} tone="dark">
-              {(w) => <p className="mt-2 text-3xl font-black">{won(w.balance)}</p>}
+              {(w) => (
+                <>
+                  <p className="mt-2 text-3xl font-black">{won(w.balance)}</p>
+                  {w.balance < 0 && (
+                    <p className="mt-2 inline-block rounded-full bg-white/20 px-3 py-1 text-xs font-bold">⚠️ 체납 중: 들어오는 돈으로 먼저 갚아요</p>
+                  )}
+                </>
+              )}
             </DataView>
             <p className="mt-3 text-[11px] opacity-80">수업용 가상화폐예요. 실제 돈으로 바꿀 수 없어요.</p>
           </div>
@@ -130,32 +137,10 @@ function StudentAccount({ studentId, name }: { studentId: string; name: string }
         <div className="lg:col-span-7">
           <h3 className="mb-2 text-sm font-black text-brand-d">최근 거래</h3>
           <DataView state={state} onRetry={reload}>
-            {(w) =>
-              w.recent.length === 0 ? (
-                <p className="py-8 text-center text-sm text-stock-ink4">아직 거래가 없어요.</p>
-              ) : (
-                <ul>
-                  {w.recent.map((t) => (
-                    <TxRow key={t.id} t={t} studentId={studentId} />
-                  ))}
-                </ul>
-              )
-            }
+            {(w) => <LedgerList items={w.recent} perspective={{ kind: 'student', studentId }} />}
           </DataView>
         </div>
       </div>
     </section>
-  )
-}
-
-function TxRow({ t, studentId }: { t: LedgerTransaction; studentId: string }) {
-  const incoming = t.to.kind === 'student' && t.to.studentId === studentId
-  const amount = incoming ? t.amount : -t.amount
-  return (
-    <li className="grid grid-cols-[auto_1fr_auto] items-center gap-3 border-b border-stock-sub2 py-3 last:border-0">
-      <span className="w-10 text-xs font-bold text-stock-ink4">{shortDate(t.at)}</span>
-      <span className="text-sm font-bold text-stock-ink2">{t.reason}</span>
-      <span className={`text-sm font-black ${amount >= 0 ? 'text-brand-d' : 'text-stock-ink'}`}>{signedWon(amount)}</span>
-    </li>
   )
 }

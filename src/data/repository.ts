@@ -1,11 +1,17 @@
+import type { Policies, PolicyKey } from './policies'
 import type {
+  AdjustRequest,
+  Law,
+  LedgerTransaction,
+  MyAccount,
+  Permission,
   Position,
   PositionAssignment,
   Session,
   Student,
+  TeacherSettings,
   TreasurySummary,
   WalletSummary,
-  Permission,
 } from './types'
 
 /**
@@ -13,23 +19,63 @@ import type {
  *
  * 화면은 이 인터페이스만 사용한다. 지금은 가짜 데이터(mock)가 구현하고,
  * 나중에 Supabase 구현으로 교체한다. 돈의 이동과 권한 검사는 창구 안에서 한다
- * (Supabase에서는 RPC/RLS가 같은 일을 한다).
+ * (Supabase에서는 RPC/RLS가 같은 일을 한다). 화면의 버튼 숨김은 편의일 뿐이다.
  */
 export interface DataRepository {
-  // 로그인 (D-006, D-025)
+  // ── 로그인 (D-006, D-025)
   getSession(): Promise<Session | null>
   signIn(loginIdOrEmail: string, password: string): Promise<Session>
   signOut(): Promise<void>
 
-  // 사람과 직책 (D-003)
-  listStudents(): Promise<Student[]>
-  listPositions(): Promise<Position[]>
-  listAssignments(): Promise<PositionAssignment[]>
+  // ── 내 계정
+  getMyAccount(): Promise<MyAccount>
   getMyPermissions(): Promise<Permission[]>
+  changeMyPassword(current: string, next: string): Promise<void>
+  /** 결제 PIN 변경: 로그인 비밀번호를 다시 확인한다 (D-009) */
+  changeMyPin(password: string, pin: string): Promise<void>
 
-  // 지갑과 국고 (D-005, D-022, D-007: 필요한 만큼만 읽는다)
+  // ── 학생 계정 (교사)
+  listStudents(): Promise<Student[]>
+  createStudents(rows: { number: number; name: string }[], initialPassword: string): Promise<Student[]>
+  updateStudent(id: string, patch: Partial<Pick<Student, 'name' | 'talent' | 'noVote'>>): Promise<void>
+  resetStudentPassword(id: string, initialPassword: string): Promise<void>
+  /** PIN을 0000으로 되돌리고 잠금을 푼다 */
+  resetStudentPin(id: string): Promise<void>
+
+  // ── 직책 (D-003)
+  listPositions(): Promise<Position[]>
+  savePosition(p: Omit<Position, 'id'> & { id?: string }): Promise<Position>
+  deletePosition(id: string): Promise<void>
+  listAssignments(opts?: { includeEnded?: boolean }): Promise<PositionAssignment[]>
+  assignPosition(studentId: string, positionId: string, scope?: string): Promise<PositionAssignment>
+  endAssignment(assignmentId: string): Promise<void>
+
+  // ── 지갑과 국고 (D-005, D-010, D-022, D-007: 필요한 만큼만 읽는다)
   getMyWallet(limit?: number): Promise<WalletSummary>
   getTreasury(): Promise<TreasurySummary>
+  /** 학생별 잔액 (교사·국고 관리 권한) */
+  listBalances(): Promise<Record<string, number>>
+  /** 한 학생의 거래 (교사) */
+  getStudentLedger(studentId: string, limit?: number): Promise<WalletSummary>
+  /** 전체 원장 최근 기록 (교사) */
+  listLedger(limit?: number): Promise<LedgerTransaction[]>
+  /** 교사 수동 지급·회수. 사유 필수, 같은 requestId는 한 번만 처리 */
+  adjustBalance(req: AdjustRequest): Promise<LedgerTransaction>
+
+  // ── 법과 설정 (D-015, D-016, D-021)
+  getSettings(): Promise<TeacherSettings>
+  saveSettings(patch: Partial<TeacherSettings>): Promise<TeacherSettings>
+  getPolicies(): Promise<Policies>
+  /** 학기 초 템플릿 조정용. 학기 중에는 개정 법안(4단계)으로 바꾼다 */
+  setPolicies(patch: Partial<Record<PolicyKey, number>>): Promise<Policies>
+  listLaws(): Promise<Law[]>
+  saveLaw(law: Omit<Law, 'revisions'>, summary: string): Promise<Law>
+  deleteLaw(id: string): Promise<void>
+
+  // ── 학년도와 데이터 (D-004)
+  exportData(): Promise<string>
+  importData(json: string): Promise<void>
+  resetData(): Promise<void>
 }
 
 /** 읽기 실패를 빈 데이터와 구분하기 위한 오류 (D-007) */

@@ -66,6 +66,8 @@ export function HubPage() {
           ))}
         </div>
 
+        {session?.role === 'student' && <AccountNotice />}
+
         {isTeacher && (
           <Link
             to="/admin"
@@ -108,5 +110,21 @@ function Stat({ label, value, hint }: { label: string; value: string; hint: stri
       <p className="mt-1 text-xl font-black text-stock-ink">{value}</p>
       <p className="mt-1 text-[11px] text-stock-ink4">{hint}</p>
     </div>
+  )
+}
+
+/** 처음 비밀번호·PIN 0000을 쓰는 학생에게만 보이는 안내 */
+function AccountNotice() {
+  const { state } = useData(() => repo.getMyAccount())
+  if (state.status !== 'ok') return null
+  const { mustChangePassword, pinIsDefault } = state.data
+  if (!mustChangePassword && !pinIsDefault) return null
+  return (
+    <Link to="/me" className="flex items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-5 py-4 text-sm font-bold text-amber-800">
+      <span>
+        {mustChangePassword ? '🔐 처음 받은 비밀번호를 나만 아는 것으로 바꿔 주세요.' : '🔑 결제 PIN이 아직 0000이에요. 바꿔 두세요.'}
+      </span>
+      <span aria-hidden>내 정보 →</span>
+    </Link>
   )
 }

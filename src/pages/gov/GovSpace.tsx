@@ -1,6 +1,12 @@
 import { NavLink, Navigate, useParams } from 'react-router-dom'
+import { DataView } from '../../components/DataView'
+import { LawCard } from '../../components/LawView'
+import { LedgerList } from '../../components/Ledger'
 import { Planned } from '../../components/Planned'
 import { UserChip } from '../../components/UserChip'
+import { repo } from '../../data'
+import { won } from '../../lib/format'
+import { useData } from '../../lib/useData'
 
 /** 학민정부 (v2026 정부 앱 디자인 유지: 남색 머리, 금색 포인트, 밑줄 탭) */
 const TABS = [
@@ -82,6 +88,7 @@ function GovTab({ tab }: { tab: TabId }) {
             title="📬 민원"
             items={['대통령에게 바란다 / 학급 민원', '전체 공개, 작성자 이름은 교사만 확인']}
           />
+          <TreasuryPanel />
           <Planned tone="gov" refs="D-020" title="💰 예산안" items={['은행 총재 제출 → 국회 의결 → 교사 실물 구매 → 국고 지출 기록']} />
         </>
       )
@@ -97,12 +104,7 @@ function GovTab({ tab }: { tab: TabId }) {
     case 'legislative':
       return (
         <>
-          <Planned
-            tone="gov"
-            refs="D-015, D-016"
-            title="📖 법전"
-            items={['헌법(교사 입력) + 일반 법률(교사 템플릿)', '조항 속 숫자가 곧 시스템 설정 (법이 곧 설정)', '조항별 개정 이력, 신구 조문 대비표']}
-          />
+          <LawCode />
           <Planned
             tone="gov"
             refs="D-015, D-017"
@@ -131,4 +133,69 @@ function GovTab({ tab }: { tab: TabId }) {
     case 'poll':
       return <Planned tone="gov" refs="D-020" title="📊 여론조사" items={['v2026 여론조사 기능 유지']} />
   }
+}
+
+/** 법전: 헌법 + 일반 법률. 조항 속 정책 값이 곧 시스템 설정 (D-016) */
+function LawCode() {
+  const { state, reload } = useData(async () => {
+    const [laws, policies] = await Promise.all([repo.listLaws(), repo.getPolicies()])
+    return { laws, policies }
+  })
+  return (
+    <section className="space-y-3">
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <h2 className="text-xl font-black text-gov-blue">📖 학민국 법전</h2>
+        <p className="text-xs text-gray-500">
+          <mark className="rounded bg-gov-gold/20 px-1 font-bold text-gov-blue">금색 숫자</mark>는 법으로 정한 값이에요. 법을 바꾸면 학민 전체가 바로 바뀌어요.
+        </p>
+      </div>
+      <DataView state={state} onRetry={reload}>
+        {({ laws, policies }) => (
+          <div className="space-y-3">
+            {[...laws]
+              .sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'constitution' ? -1 : 1))
+              .map((law) => (
+                <LawCard key={law.id} law={law} policies={policies} />
+              ))}
+          </div>
+        )}
+      </DataView>
+    </section>
+  )
+}
+
+/** 국고 현황: 잔액은 모두에게, 거래 내역은 국고 관리 권한(은행 총재)과 교사에게 (D-020, D-022) */
+function TreasuryPanel() {
+  const { state, reload } = useData(() => repo.getTreasury())
+  return (
+    <section className="rounded-xl border border-gray-100 bg-white p-5 shadow-sm">
+      <h3 className="text-lg font-black text-gov-blue">🏦 국고</h3>
+      <DataView state={state} onRetry={reload}>
+        {(t) => (
+          <div className="mt-3 grid gap-5 lg:grid-cols-[18rem_1fr]">
+            <div className="rounded-2xl bg-gov-blue p-5 text-white">
+              <p className="text-xs font-bold text-gov-gold">국고 잔액</p>
+              <p className="mt-1 text-3xl font-black">{won(t.balance)}</p>
+              <p className="mt-2 text-sm text-white/80">실물 예산 약 {won(Math.floor(t.balance / t.ratio))}</p>
+              <p className="mt-1 text-[11px] text-white/60">
+                국고 {t.ratio} : 실물 1 · 기본금 {won(t.base)}
+              </p>
+            </div>
+            <div>
+              {t.recent ? (
+                <>
+                  <h4 className="mb-1 text-sm font-black text-gray-600">최근 국고 거래 (은행 총재·교사만 보여요)</h4>
+                  <LedgerList items={t.recent.slice(0, 10)} perspective={{ kind: 'treasury' }} />
+                </>
+              ) : (
+                <p className="rounded-xl bg-gov-light p-4 text-sm text-gray-500">
+                  세금·벌금·상점 매출·수수료가 국고로 들어오고, 월급·이자·의뢰 보상이 국고에서 나가요. 자세한 내역은 은행 총재가 관리해요.
+                </p>
+              )}
+            </div>
+          </div>
+        )}
+      </DataView>
+    </section>
+  )
 }

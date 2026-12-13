@@ -7,6 +7,7 @@ import { GovSpace } from './pages/gov/GovSpace'
 import { GrowthSpace } from './pages/growth/GrowthSpace'
 import { HubPage } from './pages/HubPage'
 import { LoginPage } from './pages/LoginPage'
+import { MePage } from './pages/MePage'
 import { StockSpace } from './pages/stock/StockSpace'
 
 /** 로그인해야 들어올 수 있는 화면 */
@@ -35,6 +36,7 @@ export default function App() {
           <Route path="/gov/:tab?" element={<RequireLogin><GovSpace /></RequireLogin>} />
           <Route path="/stock/:tab?" element={<RequireLogin><StockSpace /></RequireLogin>} />
           <Route path="/growth" element={<RequireLogin><GrowthSpace /></RequireLogin>} />
+          <Route path="/me" element={<RequireLogin><MePage /></RequireLogin>} />
           <Route path="/admin/:tab?" element={<RequireLogin><AdminSpace /></RequireLogin>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
