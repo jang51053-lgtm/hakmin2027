@@ -68,8 +68,20 @@ const GROWTH_SLOTS = 12
 const SESSION_KEY = 'hakmin2027.mock.session'
 const DB_KEY = 'hakmin2027.mock.db'
 
-/** 네트워크처럼 보이도록 약간 기다린다 (로딩 화면 확인용) */
-const delay = (ms = 120) => new Promise((r) => setTimeout(r, ms))
+/** 네트워크처럼 보이도록 약간 기다린다 (로딩 화면 확인용). 서버에서는 끈다 */
+let delayOn = true
+export function setMockDelay(on: boolean) {
+  delayOn = on
+}
+const delay = (ms = 120): Promise<void> => (delayOn ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve())
+
+/** 저장 장소. 브라우저는 localStorage, 서버는 요청마다 메모리 */
+export type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
+export interface MockOptions {
+  storage?: StorageLike
+  /** 서버: 세션은 Supabase 로그인에서 확인해 넣으므로 그대로 믿는다 */
+  trustSession?: boolean
+}
 const now = () => new Date().toISOString()
 const newId = () => crypto.randomUUID()
 
@@ -115,17 +127,31 @@ function upgradeDb(data: Omit<MockDb, 'version'> & { version: number }): MockDb 
  * 권한 검사와 돈 규칙은 여기서 지킨다. Supabase 구현에서는 RLS·RPC가 같은 일을 한다.
  */
 export class MockRepository implements DataRepository {
-  private db: MockDb = this.load()
+  private store: StorageLike
+  private trustSession: boolean
+  private db: MockDb
+
+  constructor(opts: MockOptions = {}) {
+    this.store = opts.storage ?? localStorage
+    this.trustSession = !!opts.trustSession
+    this.db = this.load()
+  }
+
+  /** 한 번에 하나씩 (브라우저 탭끼리). 서버는 요청마다 따로라 그냥 실행한다 */
+  private lock<T>(fn: () => T): Promise<T> {
+    const locks = globalThis.navigator?.locks
+    return locks ? locks.request(DB_KEY, fn) : Promise.resolve().then(fn)
+  }
 
   // ── 저장
   private load(): MockDb {
     try {
-      const raw = localStorage.getItem(DB_KEY)
+      const raw = this.store.getItem(DB_KEY)
       if (raw) {
         const parsed = JSON.parse(raw)
         const upgraded = upgradeDb(parsed)
         if (upgraded) {
-          if (parsed.version !== DB_VERSION) localStorage.setItem(DB_KEY, JSON.stringify(upgraded))
+          if (parsed.version !== DB_VERSION) this.store.setItem(DB_KEY, JSON.stringify(upgraded))
           return upgraded
         }
       }
@@ -133,7 +159,7 @@ export class MockRepository implements DataRepository {
       /* 깨진 저장값은 새로 만든다 */
     }
     const fresh = createSeedDb()
-    localStorage.setItem(DB_KEY, JSON.stringify(fresh))
+    this.store.setItem(DB_KEY, JSON.stringify(fresh))
     return fresh
   }
 
@@ -141,7 +167,7 @@ export class MockRepository implements DataRepository {
   private mutate<T>(fn: (db: MockDb) => T): T {
     const draft = structuredClone(this.db)
     const result = fn(draft)
-    localStorage.setItem(DB_KEY, JSON.stringify(draft))
+    this.store.setItem(DB_KEY, JSON.stringify(draft))
     this.db = draft
     return result
   }
@@ -149,7 +175,7 @@ export class MockRepository implements DataRepository {
   private async settleMonthlyTaxes() {
     const today = seoulDate()
     if (dueMonthlyTaxes(this.db, today).length === 0) return
-    await navigator.locks.request(DB_KEY, () => {
+    await this.lock(() => {
       this.db = this.load()
       if (dueMonthlyTaxes(this.db, today).length > 0) this.mutate((db) => collectMonthlyTaxes(db, today))
     })
@@ -158,16 +184,16 @@ export class MockRepository implements DataRepository {
   // ── 세션과 권한
   private readSession(): Session | null {
     try {
-      const raw = localStorage.getItem(SESSION_KEY)
+      const raw = this.store.getItem(SESSION_KEY)
       if (!raw) return null
       try {
         const s = JSON.parse(raw) as Session | null
-        if (s?.role === 'teacher' && s.email === MOCK_TEACHER.email) return s
+        if (s?.role === 'teacher' && (this.trustSession || s.email === MOCK_TEACHER.email)) return s
         if (s?.role === 'student' && this.db.students.some((student) => student.id === s.studentId)) return s
       } catch {
         // 읽을 수 없는 값도 무효 세션으로 정리한다.
       }
-      localStorage.removeItem(SESSION_KEY)
+      this.store.removeItem(SESSION_KEY)
     } catch {
       // 브라우저가 저장소 접근을 막으면 로그아웃 상태로 처리한다.
     }
@@ -236,13 +262,13 @@ export class MockRepository implements DataRepository {
     }
     if (!session) throw new DataError('auth', '아이디 또는 비밀번호가 맞지 않아요.')
     await this.settleMonthlyTaxes()
-    localStorage.setItem(SESSION_KEY, JSON.stringify(session))
+    this.store.setItem(SESSION_KEY, JSON.stringify(session))
     return session
   }
 
   async signOut() {
     await delay(40)
-    localStorage.removeItem(SESSION_KEY)
+    this.store.removeItem(SESSION_KEY)
   }
 
   // ── 내 계정
@@ -1729,7 +1755,7 @@ export class MockRepository implements DataRepository {
 
   async grantPartySubsidy(partyId: string, month: string) {
     await delay()
-    await navigator.locks.request(DB_KEY, () => {
+    await this.lock(() => {
       this.db = this.load()
       const s = this.requirePermission('treasury.manage')
       if (month !== subsidyMonth()) throw new DataError('invalid', '지급 월이 바뀌었어요. 정당 화면을 새로 열어 주세요.')
@@ -1748,7 +1774,7 @@ export class MockRepository implements DataRepository {
 
   async distributePartySubsidy(partyId: string, requestId: string) {
     await delay()
-    await navigator.locks.request(DB_KEY, () => {
+    await this.lock(() => {
       this.db = this.load()
       const s = this.requireSession()
       this.mutate((db) => {
@@ -1796,7 +1822,7 @@ export class MockRepository implements DataRepository {
 
   async deleteParty(partyId: string) {
     await delay()
-    await navigator.locks.request(DB_KEY, () => {
+    await this.lock(() => {
       this.db = this.load()
       const s = this.requireTeacher()
       this.mutate((db) => {
