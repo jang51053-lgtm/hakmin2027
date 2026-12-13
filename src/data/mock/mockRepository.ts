@@ -4,6 +4,12 @@ import {
   PERMISSION_KEYS,
   TALENTS,
   VOTE_LABEL,
+  type GrowthBoard,
+  type GrowthStamp,
+  type Praise,
+  type StampKind,
+  type StampResult,
+  type Talent,
   type AssemblyView,
   type Bill,
   type BillView,
@@ -46,6 +52,9 @@ import {
   ymd,
 } from './economy'
 import { DB_VERSION, DEFAULT_PIN, MOCK_TEACHER, createSeedDb, type MockDb } from './seed'
+
+/** 한 레벨에 필요한 칸 — D-024 */
+const GROWTH_SLOTS = 12
 
 const SESSION_KEY = 'hakmin2027.mock.session'
 const DB_KEY = 'hakmin2027.mock.db'
@@ -1839,6 +1848,167 @@ export class MockRepository implements DataRepository {
     this.mutate((db) => {
       const p = db.polls.find((x) => x.id === pollId)
       if (p) p.closed = true
+    })
+  }
+
+  // ───────────────────────── 5단계: 성장 ─────────────────────────
+
+  /** 레벨 N 달성 보상 = 기본 보상 × 그 구간 배수 (D-024, 교사 설정) */
+  private levelReward(db: MockDb, level: number) {
+    const tiers = [...db.settings.levelUpBonus].sort((a, b) => a.fromLevel - b.fromLevel)
+    const mult = tiers.filter((t) => level >= t.fromLevel).at(-1)?.multiplier ?? 1
+    return db.settings.levelUpReward * mult
+  }
+
+  /** 한 칸 채우기. 12칸이 차면 레벨업하고 보상은 새로 발행 (D-022) */
+  private stamp(db: MockDb, studentId: string, kind: StampKind, by: string, result: StampResult, note?: string) {
+    const g = (db.growth[studentId] ??= { level: 0, filled: 0 })
+    const rec: GrowthStamp = { id: newId(), studentId, kind, date: ymd(new Date()), at: now(), by, note: note?.trim() || undefined }
+    g.filled += 1
+    result.stamped += 1
+    if (g.filled >= GROWTH_SLOTS) {
+      g.filled -= GROWTH_SLOTS
+      g.level += 1
+      rec.levelUp = g.level
+      const reward = this.levelReward(db, g.level)
+      const name = this.nameOf(db, studentId)
+      if (reward > 0) {
+        post(db, { requestId: `levelup-${studentId}-${g.level}`, from: { kind: 'issuance' }, to: studentRef(studentId), amount: reward, reason: `${g.level}레벨 달성 보상`, category: 'growth', by })
+      }
+      result.levelUps.push({ name, level: g.level, reward })
+    }
+    db.stamps.push(rec)
+  }
+
+  private stampedToday(db: MockDb, studentId: string, kind: StampKind) {
+    const today = ymd(new Date())
+    return db.stamps.some((s) => s.studentId === studentId && s.kind === kind && s.date === today)
+  }
+
+  async getGrowthBoard(): Promise<GrowthBoard> {
+    await delay()
+    const s = this.requireSession()
+    const db = this.db
+    const today = ymd(new Date())
+    return {
+      cards: [...db.students]
+        .sort((a, b) => a.number - b.number)
+        .map((st) => {
+          const g = db.growth[st.id] ?? { level: 0, filled: 0 }
+          return {
+            studentId: st.id,
+            name: st.name,
+            number: st.number,
+            talent: st.talent,
+            level: g.level,
+            filled: g.filled,
+            attendedToday: this.stampedToday(db, st.id, 'attendance'),
+            homeworkToday: this.stampedToday(db, st.id, 'homework'),
+          }
+        }),
+      slots: GROWTH_SLOTS,
+      levelUpReward: db.settings.levelUpReward,
+      levelUpBonus: structuredClone(db.settings.levelUpBonus),
+      myStamps:
+        s.role === 'student'
+          ? structuredClone(db.stamps.filter((x) => x.studentId === s.studentId).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 20))
+          : [],
+      today,
+    }
+  }
+
+  async checkAttendance(absentIds: string[]) {
+    await delay()
+    const s = this.requireTeacher()
+    return this.mutate((db) => {
+      const result: StampResult = { stamped: 0, levelUps: [] }
+      for (const st of db.students) {
+        if (absentIds.includes(st.id) || this.stampedToday(db, st.id, 'attendance')) continue
+        this.stamp(db, st.id, 'attendance', this.actorName(s), result)
+      }
+      return result
+    })
+  }
+
+  async checkHomework(studentIds: string[]) {
+    await delay()
+    const s = this.requirePermission('growth.homework')
+    return this.mutate((db) => {
+      const result: StampResult = { stamped: 0, levelUps: [] }
+      for (const id of new Set(studentIds)) {
+        this.findStudent(db, id)
+        if (this.stampedToday(db, id, 'homework')) continue
+        this.stamp(db, id, 'homework', this.actorName(s), result)
+      }
+      return result
+    })
+  }
+
+  async giveMission(studentIds: string[], note: string) {
+    await delay()
+    const s = this.requireTeacher()
+    if (studentIds.length === 0) throw new DataError('invalid', '학생을 골라 주세요.')
+    return this.mutate((db) => {
+      const result: StampResult = { stamped: 0, levelUps: [] }
+      for (const id of new Set(studentIds)) {
+        this.findStudent(db, id)
+        this.stamp(db, id, 'mission', this.actorName(s), result, note)
+      }
+      return result
+    })
+  }
+
+  async setTalent(studentId: string, talent: Talent) {
+    await delay()
+    const s = this.requireSession()
+    if (!TALENTS.includes(talent)) throw new DataError('invalid', '재능을 골라 주세요.')
+    this.mutate((db) => {
+      const st = this.findStudent(db, studentId)
+      if (s.role === 'student') {
+        if (s.studentId !== studentId) throw new DataError('forbidden', '내 재능만 정할 수 있어요.')
+        if (st.talent) throw new DataError('invalid', '재능은 한 번 정하면 선생님만 바꿀 수 있어요.')
+      }
+      st.talent = talent
+    })
+  }
+
+  async listPraise(): Promise<Praise[]> {
+    await delay()
+    const s = this.requireSession()
+    return [...this.db.praise]
+      .sort((a, b) => b.at.localeCompare(a.at))
+      .map((p) => ({
+        id: p.id,
+        toId: p.toId,
+        toName: this.nameOf(this.db, p.toId),
+        fromName: this.nameOf(this.db, p.fromId),
+        text: p.text,
+        at: p.at,
+        mine: s.role === 'student' && s.studentId === p.fromId,
+      }))
+  }
+
+  async postPraise(toId: string, text: string) {
+    await delay()
+    const s = this.requireStudent()
+    const t = text.trim()
+    if (!t) throw new DataError('invalid', '칭찬할 내용을 적어 주세요.')
+    if (t.length > 200) throw new DataError('invalid', '200자 안으로 적어 주세요.')
+    if (toId === s.studentId) throw new DataError('invalid', '친구를 칭찬해 주세요.')
+    this.mutate((db) => {
+      this.findStudent(db, toId)
+      db.praise.push({ id: newId(), toId, fromId: s.studentId, text: t, at: now() })
+    })
+  }
+
+  async deletePraise(id: string) {
+    await delay()
+    const s = this.requireSession()
+    this.mutate((db) => {
+      const p = db.praise.find((x) => x.id === id)
+      if (!p) return
+      if (s.role === 'student' && p.fromId !== s.studentId) throw new DataError('forbidden', '내가 쓴 칭찬만 지울 수 있어요.')
+      db.praise = db.praise.filter((x) => x.id !== id)
     })
   }
 

@@ -1,5 +1,6 @@
 import { defaultPolicies, type Policies } from '../policies'
 import type {
+  GrowthStamp,
   AssemblySession,
   Bill,
   Complaint,
@@ -37,7 +38,7 @@ export const MOCK_STUDENT_PASSWORD = 'hakmin1'
 export const MOCK_TEACHER = { email: 'teacher@hakmin.test', password: 'teacher1', name: '담임 선생님' }
 export const DEFAULT_PIN = '0000'
 
-export const DB_VERSION = 5
+export const DB_VERSION = 6
 
 /** 가짜 데이터 저장소 전체 모양. localStorage에 통째로 저장한다. */
 export interface MockDb {
@@ -71,6 +72,10 @@ export interface MockDb {
   reports: WeeklyReport[]
   violations: Violation[]
   polls: (Omit<Poll, 'total' | 'counts' | 'myVote'> & { votes: Record<string, number> })[]
+  // 5단계
+  growth: Record<string, { level: number; filled: number }>
+  stamps: GrowthStamp[]
+  praise: { id: string; toId: string; fromId: string; text: string; at: string }[]
 }
 
 /** 오늘을 기준으로 n일 전 (가짜 데이터가 늘 '지금' 근처에 있게) */
@@ -332,6 +337,7 @@ export function createSeedDb(): MockDb {
     payrollRuns: [],
     economy: {},
     ...seedGov(),
+    ...seedGrowth(),
   })
 }
 
@@ -430,4 +436,28 @@ function seedGov() {
     { id: 'poll1', question: '학급 행사로 무엇을 할까요?', options: ['영화 보기', '체육 대회', '보드게임'], createdBy: '교사', createdAt: iso(2), closed: false, votes: { s2: 0, s4: 1 } },
   ]
   return { parties, sessions, bills, orders, complaints, reports, violations, polls }
+}
+
+/** 5단계 성장 예시: 1레벨(보상 받음) 학생 셋 + 아직 0레벨 셋, 칸 기록 몇 개 */
+function seedGrowth() {
+  const growth: MockDb['growth'] = {
+    s1: { level: 1, filled: 5 },
+    s2: { level: 1, filled: 7 },
+    s3: { level: 1, filled: 3 },
+    s4: { level: 0, filled: 2 },
+    s5: { level: 0, filled: 4 },
+    s6: { level: 0, filled: 0 },
+  }
+  const day = (n: number) => ymd(daysAgo(n))
+  const stamps: GrowthStamp[] = [
+    { id: 'g1', studentId: 's1', kind: 'attendance', date: day(1), at: iso(1, 9), by: '교사' },
+    { id: 'g2', studentId: 's1', kind: 'homework', date: day(1), at: iso(1, 10), by: '교사' },
+    { id: 'g3', studentId: 's1', kind: 'mission', date: day(1), at: iso(1, 11), by: '교사', note: '발표를 잘함' },
+    { id: 'g4', studentId: 's2', kind: 'attendance', date: day(1), at: iso(1, 9), by: '교사' },
+  ]
+  const praise: MockDb['praise'] = [
+    { id: 'pr1', toId: 's6', fromId: 's2', text: '복도 정리를 혼자 다 해 줘서 고마워!', at: iso(2) },
+    { id: 'pr2', toId: 's3', fromId: 's4', text: '체육 시간에 친구들 줄 세우기를 잘했어요.', at: iso(1) },
+  ]
+  return { growth, stamps, praise }
 }

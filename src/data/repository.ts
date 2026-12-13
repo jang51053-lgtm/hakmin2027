@@ -1,5 +1,9 @@
 import type { FinePolicyKey, Policies, PolicyKey } from './policies'
 import type {
+  GrowthBoard,
+  Praise,
+  StampResult,
+  Talent,
   AssemblyView,
   Bill,
   Complaint,
@@ -192,6 +196,20 @@ export interface DataRepository {
   createPoll(question: string, options: string[]): Promise<void>
   votePoll(pollId: string, option: number): Promise<void>
   closePoll(pollId: string): Promise<void>
+
+  // ── 5단계: 성장 (D-023, D-024)
+  getGrowthBoard(): Promise<GrowthBoard>
+  /** 교사: 오늘 출석 전원 체크, 결석자만 뺀다 */
+  checkAttendance(absentIds: string[]): Promise<StampResult>
+  /** 교육부 장관·교사: 오늘 과제 낸 학생 */
+  checkHomework(studentIds: string[]): Promise<StampResult>
+  /** 교사: 수업 미션 칸 (한 명 또는 여러 명) */
+  giveMission(studentIds: string[], note: string): Promise<StampResult>
+  /** 재능: 학생은 비어 있을 때 한 번, 교사는 언제든 */
+  setTalent(studentId: string, talent: Talent): Promise<void>
+  listPraise(): Promise<Praise[]>
+  postPraise(toId: string, text: string): Promise<void>
+  deletePraise(id: string): Promise<void>
 
   // ── 학년도와 데이터 (D-004)
   exportData(): Promise<string>

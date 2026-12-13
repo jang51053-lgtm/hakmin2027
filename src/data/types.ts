@@ -631,3 +631,62 @@ export interface Poll {
   counts?: number[]
   myVote?: number
 }
+
+// ───────────────────────── 5단계: 성장 ─────────────────────────
+
+/** 칸 채우기 종류 — D-024: 출석(교사 전원 체크), 과제(교육부 장관 확인), 수업 미션(교사 지급) */
+export type StampKind = 'attendance' | 'homework' | 'mission'
+export const STAMP_LABEL: Record<StampKind, string> = { attendance: '출석', homework: '과제', mission: '수업 미션' }
+
+export interface GrowthStamp {
+  id: string
+  studentId: string
+  kind: StampKind
+  /** 그날 (출석·과제는 하루 한 번) */
+  date: string
+  at: string
+  by: string
+  note?: string
+  /** 이 칸으로 레벨업했으면 새 레벨 */
+  levelUp?: number
+}
+
+/** 성장 카드 (환경판의 학생별 카드) */
+export interface GrowthCard {
+  studentId: string
+  name: string
+  number: number
+  talent?: Talent
+  level: number
+  /** 0~11 */
+  filled: number
+  attendedToday: boolean
+  homeworkToday: boolean
+}
+
+export interface GrowthBoard {
+  cards: GrowthCard[]
+  /** 한 레벨에 필요한 칸 */
+  slots: number
+  levelUpReward: number
+  levelUpBonus: { fromLevel: number; multiplier: number }[]
+  /** 내 최근 칸 기록 (학생) */
+  myStamps: GrowthStamp[]
+  today: string
+}
+
+export interface StampResult {
+  stamped: number
+  levelUps: { name: string; level: number; reward: number }[]
+}
+
+/** 칭찬 게시판 — D-020, D-023 */
+export interface Praise {
+  id: string
+  toId: string
+  toName: string
+  fromName: string
+  text: string
+  at: string
+  mine?: boolean
+}
