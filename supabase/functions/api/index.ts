@@ -90,15 +90,39 @@ async function snapshot(tx: postgres.TransactionSql) {
   await tx`delete from private.app_state_history where id not in (select id from private.app_state_history order by id desc limit 72)`
 }
 
-/** 교사 계정 만들기: DB에서 만든 일회용 코드가 있어야 한다 */
+/** 교사 계정이 하나라도 있는지 */
+async function hasTeacher() {
+  for (let page = 1; page < 20; page++) {
+    const { data, error } = await admin.auth.admin.listUsers({ page, perPage: 1000 })
+    if (error) throw error
+    if (data.users.some((u) => u.app_metadata?.role === 'teacher')) return true
+    if (data.users.length < 1000) return false
+  }
+  return true
+}
+
+/**
+ * 교사 계정 만들기.
+ * - 교사 계정이 하나도 없을 때: 사이트의 "처음 설정" 화면에서 바로 만든다 (첫 사람만).
+ * - 이미 있을 때: DB에서 만든 일회용 코드가 있어야 한다 (선생님을 더 추가하거나 잃어버렸을 때).
+ */
 async function bootstrapTeacher(req: Request, body: { token?: string; email?: string; password?: string }) {
   const { token, email, password } = body
-  if (!token || !email || !password || password.length < 8) return fail(req, 'invalid', '코드, 이메일, 8자 이상 비밀번호가 필요해요.')
-  const [row] = await sql`delete from private.setup_tokens where token = ${token} and expires_at > now() returning token`
-  if (!row) return fail(req, 'forbidden', '설정 코드가 맞지 않거나 만료됐어요.')
-  const { error } = await admin.auth.admin.createUser({ email, password, email_confirm: true, app_metadata: { role: 'teacher' } })
-  if (error) return fail(req, 'invalid', `교사 계정을 만들지 못했어요: ${error.message}`)
-  return reply(req, { ok: true, result: null })
+  if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return fail(req, 'invalid', '이메일 주소를 확인해 주세요.')
+  if (!password || password.length < 8) return fail(req, 'invalid', '비밀번호는 8자 이상이어야 해요.')
+  if (email.toLowerCase().endsWith('@students.hakmin2027.invalid')) return fail(req, 'invalid', '학생용 주소는 쓸 수 없어요.')
+  // 동시에 두 명이 만들지 못하게 잠그고 확인한다
+  return await sql.begin(async (tx) => {
+    await tx`select pg_advisory_xact_lock(2027)`
+    if (await hasTeacher()) {
+      if (!token) return fail(req, 'forbidden', '선생님 계정이 이미 있어요. 그 계정으로 로그인해 주세요.')
+      const [row] = await tx`delete from private.setup_tokens where token = ${token} and expires_at > now() returning token`
+      if (!row) return fail(req, 'forbidden', '설정 코드가 맞지 않거나 만료됐어요.')
+    }
+    const { error } = await admin.auth.admin.createUser({ email, password, email_confirm: true, app_metadata: { role: 'teacher' } })
+    if (error) return fail(req, 'invalid', `선생님 계정을 만들지 못했어요: ${error.message}`)
+    return reply(req, { ok: true, result: null })
+  })
 }
 
 Deno.serve(async (req) => {
@@ -112,6 +136,7 @@ Deno.serve(async (req) => {
     return fail(req, 'invalid', '요청을 읽을 수 없어요.', 400)
   }
   if (body.method === 'bootstrapTeacher') return bootstrapTeacher(req, body)
+  if (body.method === 'setupStatus') return reply(req, { ok: true, result: { needsTeacher: !(await hasTeacher()) } })
 
   // 1) 로그인 확인
   const jwt = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '')

@@ -1,6 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Navigate, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/useAuth'
+import { USING_MOCK } from '../data'
+import { needsFirstTeacher } from '../data/supabase/supabaseRepository'
+import { FirstSetup } from './FirstSetup'
 
 /** 로그인 (v2026 증권 앱 로그인 화면 형식, D-006·D-025) */
 export function LoginPage() {
@@ -11,6 +14,13 @@ export function LoginPage() {
   const [pw, setPw] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  // 선생님 계정이 하나도 없으면 로그인 대신 처음 설정 화면
+  const [firstSetup, setFirstSetup] = useState(false)
+
+  useEffect(() => {
+    if (USING_MOCK) return
+    needsFirstTeacher().then(setFirstSetup, () => setFirstSetup(false))
+  }, [])
 
   if (session) return <Navigate to="/" replace />
 
@@ -41,6 +51,14 @@ export function LoginPage() {
           <p className="text-xs font-bold text-gov-gold">학민정부 · 학민증권 · 성장</p>
         </div>
 
+        {firstSetup ? (
+          <FirstSetup
+            onCreated={async (email, password) => {
+              await signIn(email, password)
+              navigate('/')
+            }}
+          />
+        ) : (
         <form className="card space-y-3 p-6" onSubmit={submit}>
           <div className="mb-1 grid grid-cols-2 gap-1 rounded-xl bg-stock-sub2 p-1 text-sm font-bold">
             {(['student', 'teacher'] as const).map((m) => (
@@ -82,6 +100,7 @@ export function LoginPage() {
             이 태블릿에서는 로그인 상태가 유지돼요. 친구 태블릿에서는 꼭 로그아웃하세요.
           </p>
         </form>
+        )}
 
         <p className="mt-4 text-center text-[11px] text-stock-ink4">
           학민의 돈(원)은 수업용 가상화폐예요. 실제 돈으로 바꿀 수 없어요.

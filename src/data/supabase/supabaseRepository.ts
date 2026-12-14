@@ -78,6 +78,35 @@ const auth = {
   },
 }
 
+/** 로그인 없이 부르는 처음 설정용 요청 */
+async function publicCall(body: Record<string, unknown>): Promise<unknown> {
+  let res: Response
+  try {
+    res = await fetch(`${SUPABASE_URL}/functions/v1/api`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', apikey: SUPABASE_PUBLISHABLE_KEY },
+      body: JSON.stringify(body),
+    })
+  } catch {
+    throw new DataError('network', '인터넷 연결을 확인해 주세요.')
+  }
+  const j = (await res.json().catch(() => null)) as { ok: boolean; result?: unknown; code?: string; message?: string } | null
+  if (!j) throw new DataError('network', `서버 응답을 읽지 못했어요 (${res.status}).`)
+  if (!j.ok) throw new DataError((CODES.has(j.code ?? '') ? j.code : 'network') as DataError['code'], j.message ?? '알 수 없는 오류예요.')
+  return j.result
+}
+
+/** 아직 선생님 계정이 하나도 없는지 (처음 설정 화면을 보여 줄지) */
+export async function needsFirstTeacher(): Promise<boolean> {
+  const r = (await publicCall({ method: 'setupStatus' })) as { needsTeacher: boolean }
+  return r.needsTeacher
+}
+
+/** 첫 선생님 계정 만들기 (선생님 계정이 없을 때만 서버가 받아 준다) */
+export async function createFirstTeacher(email: string, password: string): Promise<void> {
+  await publicCall({ method: 'bootstrapTeacher', email, password })
+}
+
 /** 로그인 세 가지는 직접, 나머지 기능은 모두 서버로 보낸다 */
 export function createSupabaseRepository(): DataRepository {
   return new Proxy(auth as unknown as DataRepository, {
