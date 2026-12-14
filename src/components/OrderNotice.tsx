@@ -11,7 +11,7 @@ export function OrderNotice() {
   return (
     <div className="space-y-2">
       {active.map((o) => (
-        <Link key={o.id} to="/gov/executive" className="block rounded-xl border-l-4 border-gov-gold bg-white px-4 py-3 shadow-sm hover:bg-amber-50/50">
+        <Link key={o.id} to="/gov/executive/orders" className="block rounded-xl border-l-4 border-gov-gold bg-white px-4 py-3 shadow-sm hover:bg-amber-50/50">
           <p className="text-xs font-black text-amber-700">
             📣 행정명령 제{o.no}호 · {o.until.slice(5).replace('-', '/')}까지
           </p>

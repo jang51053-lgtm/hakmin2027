@@ -21,7 +21,7 @@ const TABS = [
 type TabId = (typeof TABS)[number]['id']
 
 export function GovSpace() {
-  const { tab } = useParams()
+  const { tab, sub } = useParams()
   const assembly = useData(() => repo.getAssembly())
   if (!TABS.some((t) => t.id === tab)) return <Navigate to="/gov/executive" replace />
   const current = assembly.state.status === 'ok' ? assembly.state.data.current : undefined
@@ -67,20 +67,20 @@ export function GovSpace() {
 
       <main className="mx-auto w-full max-w-7xl space-y-6 px-4 py-8 sm:px-6 lg:px-8">
         <OrderNotice />
-        <GovTab tab={tab as TabId} onChange={assembly.reload} />
+        <GovTab tab={tab as TabId} sub={sub} onChange={assembly.reload} />
       </main>
     </div>
   )
 }
 
-function GovTab({ tab, onChange }: { tab: TabId; onChange: () => void }) {
+function GovTab({ tab, sub, onChange }: { tab: TabId; sub?: string; onChange: () => void }) {
   switch (tab) {
     case 'executive':
-      return <ExecutiveTab onChange={onChange} />
+      return <ExecutiveTab sub={sub} onChange={onChange} />
     case 'party':
       return <PartyTab />
     case 'legislative':
-      return <LegislativeTab onChange={onChange} />
+      return <LegislativeTab sub={sub} onChange={onChange} />
     case 'judicial':
       return <JudicialTab />
     case 'poll':
