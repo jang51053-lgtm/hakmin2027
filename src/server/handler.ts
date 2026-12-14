@@ -29,7 +29,7 @@ const METHODS = [
   'listQuests', 'saveQuest', 'joinQuest', 'cancelQuestEntry', 'submitQuest', 'judgeQuestEntry', 'removeQuestEntry', 'closeQuest',
   'listLottoRounds', 'createLottoRound', 'grantLottoTickets', 'buyLottoTicket', 'drawLotto',
   'getMarket', 'trade', 'advanceMarket', 'saveStock',
-  'getAssembly', 'openSession', 'saveMinutes', 'proposeBill', 'respondCosign', 'withdrawBill', 'startVote', 'castVote',
+  'getAssembly', 'openSession', 'saveMinutes', 'proposeBill', 'respondCosign', 'withdrawBill', 'updateBill', 'deleteBill', 'startVote', 'castVote',
   'adoptPartyLine', 'closeVote', 'reviewBill', 'promulgateBill', 'vetoBill', 'executeBudget',
   'getPartyFunding', 'grantPartySubsidy', 'distributePartySubsidy', 'saveParty', 'deleteParty', 'requestJoinParty', 'decideJoin', 'leaveParty',
   'listOrders', 'issueOrder', 'revokeOrder', 'listComplaints', 'postComplaint', 'answerComplaint', 'listReports', 'saveReport',

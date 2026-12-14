@@ -19,6 +19,7 @@ import {
   type ExtraTaxView,
   type Poll,
   type ProposeBillInput,
+  type UpdateBillInput,
   type VoteChoice,
   type AccountRef,
   type AdjustRequest,
@@ -1438,20 +1439,11 @@ export class MockRepository implements DataRepository {
     })
   }
 
-  async proposeBill(input: ProposeBillInput) {
-    await delay()
-    const s = this.requireStudent()
-    const db = this.db
-    const current = this.currentSession(db)
-    if (!current) throw new DataError('invalid', '열린 회기가 없어요.')
-    if (this.presidentIds(db).includes(s.studentId)) throw new DataError('forbidden', '대통령은 회의 진행자라 발의하지 않아요.')
-    if (!this.voterIds(db).includes(s.studentId)) throw new DataError('forbidden', '투표권이 있는 의원만 발의할 수 있어요.')
-    let title = input.title.trim()
-    const reason = input.reason.trim()
-    if (!reason || (input.change.kind !== 'removeOfficial' && !title)) throw new DataError('invalid', '법안 이름과 제안 이유를 적어 주세요.')
-
+  /** 법안 내용 확인 + 바뀌기 전 모습 채우기 (발의·수정 공용). billId는 수정하는 법안 */
+  private checkBillChange(db: MockDb, input: Bill['change'], name: string, proposerId: string, billId?: string) {
+    let title = name
     // 내용 확인 + 바뀌기 전 모습 채우기
-    const c = structuredClone(input.change)
+    const c = structuredClone(input)
     this.requireRemovalUnlocked(db, c)
     let constitutional = false
     const lawOf = (id: string) => {
@@ -1489,21 +1481,40 @@ export class MockRepository implements DataRepository {
       this.validateRemovalRatio({ ...db.policies, [c.key]: c.to })
       c.from = db.policies[c.key]
     } else if (c.kind === 'budget') {
-      if (!this.permissionsOf(s.studentId).includes('treasury.manage')) throw new DataError('forbidden', '예산안은 은행 총재가 제출해요.')
+      if (!this.permissionsOf(proposerId).includes('treasury.manage')) throw new DataError('forbidden', '예산안은 은행 총재가 제출해요.')
       c.items = c.items.map((it) => ({ name: it.name.trim(), amount: it.amount })).filter((it) => it.name)
       if (c.items.length === 0 || c.items.some((it) => !isWholeWon(it.amount))) throw new DataError('invalid', '항목 이름과 금액(원)을 확인해 주세요.')
       c.total = c.items.reduce((sum, it) => sum + it.amount, 0)
     } else if (c.kind === 'removeOfficial') {
       const target = this.removalTargets(db).find((option) => option.assignmentId === c.target.assignmentId)
       if (!target) throw new DataError('invalid', '현재 임기 중인 대통령이나 임명직을 골라 주세요.')
-      if (target.studentId === s.studentId) throw new DataError('forbidden', '본인 직책에 대한 안건은 발의할 수 없어요.')
-      if (db.bills.some((b) => b.change.kind === 'removeOfficial' && b.change.target.assignmentId === target.assignmentId &&
+      if (target.studentId === proposerId) throw new DataError('forbidden', '본인 직책에 대한 안건은 발의할 수 없어요.')
+      if (db.bills.some((b) => b.id !== billId && b.change.kind === 'removeOfficial' && b.change.target.assignmentId === target.assignmentId &&
         ['gathering', 'tabled', 'voting', 'passed'].includes(b.status))) {
         throw new DataError('invalid', '이 임기에 대해 처리 중인 안건이 있어요.')
       }
       c.target = target
       title = `${target.positionName} ${REMOVAL_LABEL[target.kind]}안`
     }
+    return { change: c, title, constitutional }
+  }
+
+  async proposeBill(input: ProposeBillInput) {
+    await delay()
+    const s = this.requireStudent()
+    const db = this.db
+    const current = this.currentSession(db)
+    if (!current) throw new DataError('invalid', '열린 회기가 없어요.')
+    if (this.presidentIds(db).includes(s.studentId)) throw new DataError('forbidden', '대통령은 회의 진행자라 발의하지 않아요.')
+    if (!this.voterIds(db).includes(s.studentId)) throw new DataError('forbidden', '투표권이 있는 의원만 발의할 수 있어요.')
+    let title = input.title.trim()
+    const reason = input.reason.trim()
+    if (!reason || (input.change.kind !== 'removeOfficial' && !title)) throw new DataError('invalid', '법안 이름과 제안 이유를 적어 주세요.')
+
+    const checked = this.checkBillChange(db, input.change, title, s.studentId)
+    const c = checked.change
+    const { constitutional } = checked
+    title = checked.title
 
     // 발의 요건 (D-017): 당대표 혼자 / 당원은 당대표 동의 포함 N명 / 무소속은 본인 포함 N명. 예산안은 은행 총재 혼자
     const targetId = c.kind === 'removeOfficial' ? c.target.studentId : undefined
@@ -1584,6 +1595,46 @@ export class MockRepository implements DataRepository {
       if (b.status !== 'gathering' && b.status !== 'tabled') throw new DataError('invalid', '표결 전에만 철회할 수 있어요.')
       b.status = 'withdrawn'
     })
+  }
+
+  async updateBill(billId: string, input: UpdateBillInput) {
+    await delay()
+    const s = this.requireSession()
+    const db = this.db
+    const old = this.findBill(db, billId)
+    this.requireRemovalUnlocked(db, old.change)
+    this.requireEditableBill(s, old, '수정')
+    if (old.change.kind === 'removeOfficial') throw new DataError('invalid', '탄핵·불신임안은 삭제하고 다시 올려 주세요.')
+    if (input.change.kind !== old.change.kind) throw new DataError('invalid', '법안 종류는 바꿀 수 없어요.')
+    const title = input.title.trim()
+    const reason = input.reason.trim()
+    if (!title || !reason) throw new DataError('invalid', '법안 이름과 제안 이유를 적어 주세요.')
+    const checked = this.checkBillChange(db, input.change, title, old.proposerId, billId)
+    this.mutate((d) => {
+      const b = this.findBill(d, billId)
+      b.title = checked.title
+      b.reason = reason
+      b.change = checked.change
+      b.constitutional = checked.constitutional
+      b.editedAt = now()
+    })
+  }
+
+  async deleteBill(billId: string) {
+    await delay()
+    const s = this.requireSession()
+    this.mutate((db) => {
+      const b = this.findBill(db, billId)
+      this.requireRemovalUnlocked(db, b.change)
+      this.requireEditableBill(s, b, '삭제')
+      db.bills = db.bills.filter((x) => x.id !== billId)
+    })
+  }
+
+  /** 수정·삭제는 표결 전에, 발의한 사람과 교사만 */
+  private requireEditableBill(s: Session, b: Bill, action: string) {
+    if (s.role === 'student' && b.proposerId !== s.studentId) throw new DataError('forbidden', `발의한 사람만 ${action}할 수 있어요.`)
+    if (b.status !== 'gathering' && b.status !== 'tabled') throw new DataError('invalid', `표결 전에만 ${action}할 수 있어요.`)
   }
 
   async startVote(billId: string) {

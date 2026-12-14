@@ -13,6 +13,7 @@ import type {
   ExtraTaxView,
   Poll,
   ProposeBillInput,
+  UpdateBillInput,
   Violation,
   VoteChoice,
   WeeklyReport,
@@ -160,6 +161,8 @@ export interface DataRepository {
   proposeBill(input: ProposeBillInput): Promise<Bill>
   respondCosign(billId: string, agree: boolean): Promise<void>
   withdrawBill(billId: string): Promise<void>
+  updateBill(billId: string, input: UpdateBillInput): Promise<void>
+  deleteBill(billId: string): Promise<void>
   startVote(billId: string): Promise<void>
   castVote(billId: string, choice: VoteChoice): Promise<void>
   adoptPartyLine(billId: string, choice: VoteChoice): Promise<void>

@@ -555,6 +555,8 @@ export interface Bill {
   status: BillStatus
   /** 헌법 개정: 재적 전원 찬성 — D-015 */
   constitutional: boolean
+  /** 표결 전에 내용을 고친 때 */
+  editedAt?: string
   createdAt: string
   votes: Record<string, VoteChoice>
   partyLines: { partyId: string; choice: VoteChoice; at: string }[]
@@ -593,6 +595,13 @@ export interface AssemblyView {
   removalTargets: RemovalTarget[]
   /** 내가 당대표인 정당 / 이번 회기 당론을 이미 썼는지 */
   myParty?: { party: Party; isLeader: boolean; lineUsedThisSession: boolean }
+}
+
+/** 표결 전 법안 고치기 (법안 종류와 공동발의자는 그대로) */
+export interface UpdateBillInput {
+  title: string
+  reason: string
+  change: BillChange
 }
 
 export interface ProposeBillInput {

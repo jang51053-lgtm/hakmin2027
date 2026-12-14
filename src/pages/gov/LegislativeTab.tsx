@@ -29,7 +29,6 @@ const STATUS: Record<BillStatus, { label: string; tone: 'gray' | 'green' | 'blue
   withdrawn: { label: '철회', tone: 'gray' },
 }
 
-const DONE: BillStatus[] = ['failed', 'returned', 'promulgated', 'vetoed', 'executed', 'officeEnded', 'withdrawn']
 const PASSED_LATER: BillStatus[] = ['passed', 'approved', 'promulgated', 'executed', 'officeEnded', 'returned', 'vetoed']
 
 /** 입법부: 회기, 상정 법안·이번 달 가결 법 요약, 법안·표결·당론·공포, 회의록. 법전은 따로 (/gov/legislative/code) — D-015, D-017, D-020 */
@@ -39,15 +38,8 @@ export function LegislativeTab({ sub, onChange }: { sub?: string; onChange?: () 
     return { assembly, students, laws, policies }
   })
   const [proposing, setProposing] = useState(false)
-  const [showDone, setShowDone] = useState(false)
-  const [lit, setLit] = useState<string | null>(null)
-  // 요약 창에서 법안을 누르면: 지난 법안이면 펼치고, 그 카드로 스크롤해 잠깐 빛나게 한다
-  const pick = (b: BillView) => {
-    if (DONE.includes(b.status)) setShowDone(true)
-    setLit(b.id)
-    setTimeout(() => document.getElementById(`bill-${b.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60)
-    setTimeout(() => setLit((cur) => (cur === b.id ? null : cur)), 2200)
-  }
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [openId, setOpenId] = useState<string | null>(null)
   const toast = useToast()
   const refresh = (msg?: string) => {
     if (msg) toast.show(msg)
@@ -66,124 +58,40 @@ export function LegislativeTab({ sub, onChange }: { sub?: string; onChange?: () 
   return (
     <>
       <DataView state={state} onRetry={reload}>
-        {(d) => (
-          <div className="space-y-6">
-            <SessionBar a={d.assembly} lawCount={d.laws.length} onDone={refresh} onPropose={() => setProposing(true)} />
-            <Overview d={d} onPick={pick} />
-            <BillBoard d={d} onDone={refresh} lit={lit} showDone={showDone} onToggleDone={() => setShowDone((v) => !v)} />
-            <MinutesBox a={d.assembly} onDone={refresh} />
-            {proposing && (
-              <ProposeModal
-                d={d}
-                onClose={() => setProposing(false)}
-                onDone={() => {
-                  setProposing(false)
-                  refresh('법안을 올렸어요')
-                }}
-              />
-            )}
-          </div>
-        )}
+        {(d) => {
+          const opened = d.assembly.bills.find((b) => b.id === openId)
+          const editing = d.assembly.bills.find((b) => b.id === editingId)
+          return (
+            <div className="space-y-6">
+              <SessionBar a={d.assembly} lawCount={d.laws.length} onDone={refresh} onPropose={() => setProposing(true)} />
+              <BillBoard d={d} onDone={refresh} onEdit={setEditingId} onOpen={setOpenId} />
+              <MinutesBox a={d.assembly} onDone={refresh} />
+              {opened && (
+                <Modal title={`제${opened.no}호 법안`} onClose={() => setOpenId(null)} wide>
+                  <BillCard b={opened} d={d} onDone={refresh} />
+                </Modal>
+              )}
+              {(proposing || editing) && (
+                <ProposeModal
+                  d={d}
+                  editing={editing}
+                  onClose={() => {
+                    setProposing(false)
+                    setEditingId(null)
+                  }}
+                  onDone={() => {
+                    setProposing(false)
+                    setEditingId(null)
+                    refresh(editing ? '법안을 고쳤어요' : '법안을 올렸어요')
+                  }}
+                />
+              )}
+            </div>
+          )
+        }}
       </DataView>
       <Toast text={toast.text} />
     </>
-  )
-}
-
-/** 입법부 첫 화면 요약 창: 지금 상정된 법안 / 이번 달 가결된 법 (각 칸 안에서만 스크롤) */
-function Overview({ d, onPick }: { d: Data; onPick: (bill: BillView) => void }) {
-  const bills = d.assembly.bills
-  const [now] = useState(() => new Date())
-  const month = now.getMonth() + 1
-  const inThisMonth = (iso?: string) => {
-    if (!iso) return false
-    const t = new Date(iso)
-    return t.getFullYear() === now.getFullYear() && t.getMonth() === now.getMonth()
-  }
-  const order: Partial<Record<BillStatus, number>> = { voting: 0, tabled: 1 }
-  const floor = bills.filter((b) => b.status === 'voting' || b.status === 'tabled').sort((x, y) => (order[x.status]! - order[y.status]!) || x.no - y.no)
-  const gathering = bills.filter((b) => b.status === 'gathering').length
-  const passed = bills
-    .filter((b) => b.result?.passed && inThisMonth(b.result.closedAt) && PASSED_LATER.includes(b.status))
-    .sort((x, y) => (y.result!.closedAt > x.result!.closedAt ? 1 : -1))
-  const voters = d.assembly.voters.length
-  const kindLabel = (b: BillView) => (b.change.kind === 'removeOfficial' ? REMOVAL_LABEL[b.change.target.kind] : BILL_KIND_LABEL[b.change.kind])
-
-  return (
-    <section aria-label="입법 현황 요약" className="grid gap-4 md:grid-cols-2">
-      <div className="flex flex-col overflow-hidden rounded-xl border border-gray-100 bg-white shadow-sm">
-        <div className="flex items-center justify-between gap-2 border-b border-gray-100 px-5 py-3.5">
-          <h2 className="text-lg font-black text-gov-blue">🗳️ 지금 상정된 법안</h2>
-          <span className="rounded-full bg-gov-light px-2.5 py-0.5 text-xs font-black text-gov-blue">{floor.length}건</span>
-        </div>
-        <div className="max-h-72 min-h-36 flex-1 overflow-y-auto px-3 py-2">
-          {floor.length === 0 ? (
-            <Empty>지금 상정된 법안이 없어요.</Empty>
-          ) : (
-            <ul className="space-y-1.5">
-              {floor.map((b) => (
-                <li key={b.id}>
-                  <button
-                    className={`w-full rounded-lg px-3 py-2.5 text-left transition hover:bg-gov-light ${b.status === 'voting' ? 'bg-amber-50/70 ring-1 ring-gov-gold/50' : ''}`}
-                    onClick={() => onPick(b)}
-                  >
-                    <span className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-xs font-black text-gray-400">제{b.no}호</span>
-                      <Pill tone={STATUS[b.status].tone}>{STATUS[b.status].label}</Pill>
-                      <span className="text-[11px] font-bold text-gray-400">{kindLabel(b)}</span>
-                    </span>
-                    <span className="mt-0.5 flex items-center justify-between gap-2">
-                      <span className="truncate font-black text-gov-blue">{b.title}</span>
-                      {b.status === 'voting' && (
-                        <span className="shrink-0 text-xs font-bold text-amber-800">
-                          {b.votedCount}/{b.removalVote?.voters.length ?? voters}명 투표
-                        </span>
-                      )}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-        {gathering > 0 && <p className="border-t border-gray-100 px-5 py-2 text-xs text-gray-500">✋ 공동발의를 모으는 법안 {gathering}건은 동의를 다 받으면 상정돼요.</p>}
-      </div>
-
-      <div className="flex flex-col overflow-hidden rounded-xl border border-gray-100 bg-white shadow-sm">
-        <div className="flex items-center justify-between gap-2 border-b border-gray-100 px-5 py-3.5">
-          <h2 className="text-lg font-black text-gov-blue">✅ {month}월에 가결된 법</h2>
-          <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-black text-emerald-700">{passed.length}건</span>
-        </div>
-        <div className="max-h-72 min-h-36 flex-1 overflow-y-auto px-3 py-2">
-          {passed.length === 0 ? (
-            <Empty>이번 달에 가결된 법이 아직 없어요.</Empty>
-          ) : (
-            <ul className="space-y-1.5">
-              {passed.map((b) => {
-                const r = b.result!
-                return (
-                  <li key={b.id}>
-                    <button className="w-full rounded-lg px-3 py-2.5 text-left transition hover:bg-gov-light" onClick={() => onPick(b)}>
-                      <span className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-xs font-black text-gray-400">제{b.no}호</span>
-                        <Pill tone={STATUS[b.status].tone}>{STATUS[b.status].label}</Pill>
-                        <span className="text-[11px] font-bold text-gray-400">{shortDate(r.closedAt)} 가결</span>
-                      </span>
-                      <span className="mt-0.5 flex items-center justify-between gap-2">
-                        <span className="truncate font-black text-gov-blue">{b.title}</span>
-                        <span className="shrink-0 text-xs font-bold text-gray-500">
-                          찬 {r.yes} · 반 {r.no} · 기 {r.abstain}
-                        </span>
-                      </span>
-                    </button>
-                  </li>
-                )
-              })}
-            </ul>
-          )}
-        </div>
-      </div>
-    </section>
   )
 }
 
@@ -213,6 +121,7 @@ function SessionBar({ a, lawCount, onDone, onPropose }: { a: AssemblyView; lawCo
           <Link to="/gov/legislative/code" className="btn border border-gov-gold/70 bg-white/10 px-4 py-2 text-sm text-white hover:bg-white/20">
             📖 법전 <span className="text-xs font-bold text-gov-gold">{lawCount}개 법</span>
           </Link>
+          {!studentId && <span className="self-center text-xs text-white/70">✍️ 법안 발의 버튼은 의원(학생) 로그인에서 보여요</span>}
           {canPropose && (
             <GovButton tone="gold" onClick={onPropose}>
               ✍️ 법안 발의
@@ -241,41 +150,78 @@ function SessionBar({ a, lawCount, onDone, onPropose }: { a: AssemblyView; lawCo
   )
 }
 
-function BillBoard({ d, onDone, lit, showDone, onToggleDone }: { d: Data; onDone: (m?: string) => void; lit: string | null; showDone: boolean; onToggleDone: () => void }) {
+/** 3단: 가결된 법(왼쪽) · 표결 중과 안건(가운데) · 부결(오른쪽). 옆 칸은 안에서만 스크롤 */
+function BillBoard({ d, onDone, onEdit, onOpen }: { d: Data; onDone: (m?: string) => void; onEdit: (id: string) => void; onOpen: (id: string) => void }) {
   const bills = d.assembly.bills
-  const groups: { title: string; list: BillView[] }[] = [
-    { title: '🗳️ 표결 중', list: bills.filter((b) => b.status === 'voting') },
-    { title: '📌 가결 후 처리 중', list: bills.filter((b) => b.status === 'passed' || b.status === 'approved') },
-    { title: '📋 안건 (표결 전)', list: bills.filter((b) => b.status === 'tabled') },
-    { title: '✋ 공동발의 모으는 중', list: bills.filter((b) => b.status === 'gathering') },
-  ]
-  const done = bills.filter((b) => DONE.includes(b.status))
+  const byNo = (x: BillView, y: BillView) => x.no - y.no
+  const latest = (x: BillView, y: BillView) => ((y.result?.closedAt ?? y.createdAt) > (x.result?.closedAt ?? x.createdAt) ? 1 : -1)
+  const voting = bills.filter((b) => b.status === 'voting').sort(byNo)
+  // 가운데: 상정된 안건 먼저(먼저 올라온 것이 위), 그 아래 공동발의 모으는 법안
+  const waiting = [...bills.filter((b) => b.status === 'tabled').sort(byNo), ...bills.filter((b) => b.status === 'gathering').sort(byNo)]
+  const passed = bills.filter((b) => PASSED_LATER.includes(b.status)).sort(latest)
+  const failed = bills.filter((b) => b.status === 'failed' || b.status === 'withdrawn').sort(latest)
+  const card = (b: BillView) => <BillCard key={b.id} b={b} d={d} onDone={onDone} onEdit={() => onEdit(b.id)} />
+
   return (
-    <div className="space-y-5">
-      {groups.map((g) =>
-        g.list.length === 0 ? null : (
-          <section key={g.title} className="space-y-3">
-            <h2 className="text-lg font-black text-gov-blue">{g.title}</h2>
-            {g.list.map((b) => (
-              <BillCard key={b.id} b={b} d={d} onDone={onDone} lit={lit === b.id} />
-            ))}
+    <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 md:grid-cols-2 lg:grid-cols-[16rem_minmax(0,1fr)_16rem]">
+      <div className="space-y-4 md:col-span-2 lg:order-2 lg:col-span-1">
+        {voting.length > 0 && (
+          <section aria-label="표결 중" className="space-y-3">
+            <h2 className="text-center text-lg font-black text-gov-blue">🗳️ 표결 중</h2>
+            {voting.map(card)}
           </section>
-        ),
-      )}
-      {groups.every((g) => g.list.length === 0) && <GovCard><Empty>지금 올라온 법안이 없어요.</Empty></GovCard>}
-      {done.length > 0 && (
-        <section className="space-y-3">
-          <button className="text-sm font-black text-gov-blue underline" onClick={onToggleDone}>
-            지난 법안 {done.length}건 {showDone ? '접기' : '보기'}
-          </button>
-          {showDone && done.map((b) => <BillCard key={b.id} b={b} d={d} onDone={onDone} lit={lit === b.id} />)}
+        )}
+        <section aria-label="안건" className="space-y-3">
+          <h2 className="text-center text-lg font-black text-gov-blue">📋 안건 · 토론 중 {waiting.length}건</h2>
+          {waiting.length === 0 ? (
+            <GovCard>
+              <Empty>토론을 기다리는 법안이 없어요.</Empty>
+            </GovCard>
+          ) : (
+            waiting.map(card)
+          )}
         </section>
-      )}
+      </div>
+      <SideList title="✅ 가결된 법" tone="green" list={passed} empty="아직 가결된 법이 없어요." onOpen={onOpen} className="lg:order-1" />
+      <SideList title="❌ 부결된 법" tone="gray" list={failed} empty="부결된 법이 없어요." onOpen={onOpen} className="lg:order-3" />
     </div>
   )
 }
 
-function BillCard({ b, d, onDone, lit }: { b: BillView; d: Data; onDone: (m?: string) => void; lit?: boolean }) {
+function SideList({ title, tone, list, empty, onOpen, className }: { title: string; tone: 'green' | 'gray'; list: BillView[]; empty: string; onOpen: (id: string) => void; className: string }) {
+  return (
+    <aside aria-label={title} className={`flex flex-col overflow-hidden rounded-xl border border-gray-100 bg-white shadow-sm lg:sticky lg:top-44 ${className}`}>
+      <div className={`flex items-center justify-between gap-2 border-b-4 px-4 py-3 ${tone === 'green' ? 'border-emerald-500' : 'border-gray-300'}`}>
+        <h2 className="font-black text-gov-blue">{title}</h2>
+        <span className={`rounded-full px-2.5 py-0.5 text-xs font-black ${tone === 'green' ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-100 text-gray-600'}`}>{list.length}건</span>
+      </div>
+      {list.length === 0 ? (
+        <Empty>{empty}</Empty>
+      ) : (
+        <ul className="max-h-72 space-y-1.5 overflow-y-auto p-2 lg:max-h-[calc(100dvh-16rem)]">
+          {list.map((b) => (
+            <li key={b.id}>
+              <button className="w-full rounded-lg border border-gray-100 px-3 py-2.5 text-left transition hover:border-gov-gold/60 hover:bg-gov-light" onClick={() => onOpen(b.id)}>
+                <span className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-xs font-black text-gray-400">제{b.no}호</span>
+                  <Pill tone={STATUS[b.status].tone}>{STATUS[b.status].label}</Pill>
+                </span>
+                <span className="mt-1 block text-sm font-black leading-snug text-gov-blue">{b.title}</span>
+                {b.result && (
+                  <span className="mt-0.5 block text-[11px] font-bold text-gray-400">
+                    {shortDate(b.result.closedAt)} · 찬 {b.result.yes} · 반 {b.result.no} · 기 {b.result.abstain}
+                  </span>
+                )}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </aside>
+  )
+}
+
+function BillCard({ b, d, onDone, onEdit }: { b: BillView; d: Data; onDone: (m?: string) => void; onEdit?: () => void }) {
   const { can, isTeacher, studentId } = usePermissions()
   const { run, busy, error } = useAction()
   const a = d.assembly
@@ -291,8 +237,7 @@ function BillCard({ b, d, onDone, lit }: { b: BillView; d: Data; onDone: (m?: st
 
   return (
     <article
-      id={`bill-${b.id}`}
-      className={`scroll-mt-48 rounded-xl border bg-white p-5 shadow-sm transition-shadow duration-500 ${b.status === 'voting' ? 'border-gov-gold ring-2 ring-gov-gold/40' : 'border-gray-100'} ${lit ? 'ring-4 ring-gov-blue/40' : ''}`}
+      className={`rounded-xl border bg-white p-5 shadow-sm ${b.status === 'voting' ? 'border-gov-gold ring-2 ring-gov-gold/40' : 'border-gray-100'}`}
     >
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="text-xs font-black text-gray-400">제{b.no}호</span>
@@ -316,6 +261,7 @@ function BillCard({ b, d, onDone, lit }: { b: BillView; d: Data; onDone: (m?: st
         )}
         {' · '}
         {shortDate(b.createdAt)}
+        {b.editedAt && <span className="ml-1 font-bold text-amber-700">· {shortDate(b.editedAt)} 수정됨</span>}
       </p>
 
       {target ? (
@@ -425,9 +371,16 @@ function BillCard({ b, d, onDone, lit }: { b: BillView; d: Data; onDone: (m?: st
           </GovButton>
         )}
         {(b.status === 'gathering' || b.status === 'tabled') && (b.proposerId === studentId || isTeacher) && (
-          <GovButton tone="red" small disabled={busy} onClick={() => confirm('법안을 철회할까요?') && act(() => repo.withdrawBill(b.id), '철회했어요')}>
-            철회
-          </GovButton>
+          <span className="ml-auto flex gap-2">
+            {onEdit && b.change.kind !== 'removeOfficial' && (
+              <GovButton tone="ghost" small disabled={busy} onClick={onEdit}>
+                ✏️ 수정
+              </GovButton>
+            )}
+            <GovButton tone="red" small disabled={busy} onClick={() => confirm(`'${b.title}' 법안을 삭제할까요? 되돌릴 수 없어요.`) && act(() => repo.deleteBill(b.id), '삭제했어요')}>
+              🗑️ 삭제
+            </GovButton>
+          </span>
         )}
         {b.status === 'passed' && isTeacher && b.change.kind !== 'budget' && (
           <>
@@ -601,21 +554,25 @@ function ChangeView({ change: c, laws, policies }: { change: BillChange; laws: L
 
 type Kind = BillChange['kind']
 
-function ProposeModal({ d, onClose, onDone }: { d: Data; onClose: () => void; onDone: () => void }) {
+function ProposeModal({ d, editing, onClose, onDone }: { d: Data; editing?: BillView; onClose: () => void; onDone: () => void }) {
   const { can, studentId } = usePermissions()
   const a = d.assembly
-  const [kind, setKind] = useState<Kind>('policy')
-  const [title, setTitle] = useState('')
-  const [reason, setReason] = useState('')
+  const old = editing?.change
+  const oldArticle = old?.kind === 'enact' || old?.kind === 'amend' ? old : undefined
+  const [kind, setKind] = useState<Kind>(old?.kind ?? 'policy')
+  const [title, setTitle] = useState(editing?.title ?? '')
+  const [reason, setReason] = useState(editing?.reason ?? '')
   const [removalAssignmentId, setRemovalAssignmentId] = useState('')
-  const [lawId, setLawId] = useState(d.laws.find((l) => l.kind === 'law')?.id ?? '')
-  const [articleId, setArticleId] = useState('')
-  const [newLawTitle, setNewLawTitle] = useState('')
-  const [articleTitle, setArticleTitle] = useState('')
-  const [text, setText] = useState('')
-  const [policyKey, setPolicyKey] = useState<PolicyKey>('interest.free')
-  const [policyTo, setPolicyTo] = useState(String(d.policies['interest.free']))
-  const [items, setItems] = useState([{ name: '', amount: '' }])
+  const [lawId, setLawId] = useState(
+    old?.kind === 'enact' ? (old.lawId ?? '__new') : old?.kind === 'amend' || old?.kind === 'repeal' ? old.lawId : (d.laws.find((l) => l.kind === 'law')?.id ?? ''),
+  )
+  const [articleId, setArticleId] = useState(old?.kind === 'amend' || old?.kind === 'repeal' ? old.articleId : '')
+  const [newLawTitle, setNewLawTitle] = useState(old?.kind === 'enact' ? (old.newLawTitle ?? '') : '')
+  const [articleTitle, setArticleTitle] = useState(oldArticle?.articleTitle ?? '')
+  const [text, setText] = useState(oldArticle?.text ?? '')
+  const [policyKey, setPolicyKey] = useState<PolicyKey>(old?.kind === 'policy' ? old.key : 'interest.free')
+  const [policyTo, setPolicyTo] = useState(String(old?.kind === 'policy' ? old.to : d.policies['interest.free']))
+  const [items, setItems] = useState(old?.kind === 'budget' ? old.items.map((it) => ({ name: it.name, amount: String(it.amount) })) : [{ name: '', amount: '' }])
   const [cosigners, setCosigners] = useState<string[]>([])
   const { run, busy, error } = useAction()
 
@@ -628,6 +585,8 @@ function ProposeModal({ d, onClose, onDone }: { d: Data; onClose: () => void; on
   const kinds: Kind[] = ['policy', 'enact', 'amend', 'repeal']
   if (can('treasury.manage')) kinds.push('budget')
   if (removalTargets.length > 0) kinds.push('removeOfficial')
+  // 수정할 때는 법안 종류를 바꾸지 않는다
+  const tabs = editing ? [editing.change.kind] : kinds
   const availablePolicies = POLICY_KEYS.filter((key) => {
     if (key.startsWith('vote.removal')) return a.removalTargets.length > 0
     if (key.startsWith('tax.') && key !== 'tax.income') {
@@ -667,10 +626,10 @@ function ProposeModal({ d, onClose, onDone }: { d: Data; onClose: () => void; on
   }
 
   return (
-    <Modal title="법안 발의" onClose={onClose} wide>
+    <Modal title={editing ? `제${editing.no}호 법안 수정` : '법안 발의'} onClose={onClose} wide>
       <div className="space-y-4">
         <div className="flex flex-wrap gap-1 rounded-xl bg-gov-light p-1 text-sm font-bold">
-          {kinds.map((k) => (
+          {tabs.map((k) => (
             <button key={k} className={`flex-1 rounded-lg px-3 py-2 ${kind === k ? 'bg-white text-gov-blue shadow-sm' : 'text-gray-500'}`} onClick={() => setKind(k)}>
               {BILL_KIND_LABEL[k]}
             </button>
@@ -802,7 +761,7 @@ function ProposeModal({ d, onClose, onDone }: { d: Data; onClose: () => void; on
           <textarea className="field h-20" value={reason} onChange={(e) => setReason(e.target.value)} />
         </Label>
 
-        {kind !== 'budget' && !party?.isLeader && (
+        {!editing && kind !== 'budget' && !party?.isLeader && (
           <div>
             <p className="mb-1 text-xs font-bold text-gray-500">
               공동발의 요청 — {party ? `${party.party.name} 당원: 당대표 동의 포함 본인과 ${need}명` : `무소속: 본인 포함 ${need}명`} (요청받은 사람이 동의해야 안건이 돼요)
@@ -825,13 +784,23 @@ function ProposeModal({ d, onClose, onDone }: { d: Data; onClose: () => void; on
             </div>
           </div>
         )}
-        {party?.isLeader && kind !== 'budget' && <p className="text-xs font-bold text-emerald-700">당대표는 혼자 발의할 수 있어요. 바로 안건이 돼요.</p>}
+        {!editing && party?.isLeader && kind !== 'budget' && <p className="text-xs font-bold text-emerald-700">당대표는 혼자 발의할 수 있어요. 바로 안건이 돼요.</p>}
 
         <ErrorText>{error}</ErrorText>
-        <GovButton tone="blue" disabled={busy || (kind === 'removeOfficial' && !removalTarget)} onClick={() => run(() => repo.proposeBill({
-          title, reason, change: build(), cosignerIds: cosigners.filter((id) => id !== removalTarget?.studentId),
-        }), onDone)}>
-          {busy ? '올리는 중…' : '발의하기'}
+        <GovButton
+          tone="blue"
+          disabled={busy || (kind === 'removeOfficial' && !removalTarget)}
+          onClick={() =>
+            run(
+              async () => {
+                if (editing) await repo.updateBill(editing.id, { title, reason, change: build() })
+                else await repo.proposeBill({ title, reason, change: build(), cosignerIds: cosigners.filter((id) => id !== removalTarget?.studentId) })
+              },
+              onDone,
+            )
+          }
+        >
+          {busy ? '저장하는 중…' : editing ? '수정 저장' : '발의하기'}
         </GovButton>
       </div>
     </Modal>
