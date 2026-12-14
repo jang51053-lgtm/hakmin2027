@@ -230,6 +230,8 @@ export interface DataRepository {
   exportData(): Promise<string>
   importData(json: string): Promise<void>
   resetData(): Promise<void>
+  /** 학생과 학생 기록을 모두 지우고 빈 반으로 시작 (법·정책·직책·상점·주식 설정은 남긴다). 학생 로그인 계정도 함께 지워진다. */
+  clearClass(): Promise<void>
 }
 
 /** 읽기 실패를 빈 데이터와 구분하기 위한 오류 (D-007) */

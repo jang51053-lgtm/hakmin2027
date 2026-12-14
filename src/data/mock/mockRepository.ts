@@ -2405,4 +2405,37 @@ export class MockRepository implements DataRepository {
     this.requireTeacher()
     this.mutate((db) => Object.assign(db, createSeedDb()))
   }
+
+  async clearClass() {
+    await delay()
+    this.requireTeacher()
+    this.mutate((db) => {
+      // 학생과 학생이 남긴 기록은 모두 비운다
+      Object.assign(db, {
+        students: [],
+        secrets: {},
+        assignments: [],
+        ledger: [],
+        inventory: [],
+        quests: [],
+        lotto: [],
+        deposits: [],
+        holdings: {},
+        payrollRuns: [],
+        economy: {},
+        monthlyTaxRuns: [],
+        parties: [],
+        sessions: [],
+        bills: [],
+        orders: [],
+        complaints: [],
+        reports: [],
+        violations: [],
+        polls: [],
+        growth: {},
+        stamps: [],
+        praise: [],
+      } satisfies Partial<MockDb>)
+    })
+  }
 }

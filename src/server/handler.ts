@@ -37,7 +37,7 @@ const METHODS = [
   'listPolls', 'createPoll', 'votePoll', 'closePoll',
   'getGrowthBoard', 'checkAttendance', 'checkHomework', 'giveMission', 'setTalent', 'listStamps', 'undoStamp',
   'listPraise', 'postPraise', 'deletePraise',
-  'exportData', 'importData', 'resetData',
+  'exportData', 'importData', 'resetData', 'clearClass',
 ] as const satisfies readonly (keyof DataRepository)[]
 export type ServerMethod = (typeof METHODS)[number]
 
