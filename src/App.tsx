@@ -36,7 +36,7 @@ export default function App() {
         <Routes>
           <Route path="/login" element={<LoginPage />} />
           <Route path="/" element={<RequireLogin><HubPage /></RequireLogin>} />
-          <Route path="/gov/:tab?" element={<RequireLogin><Suspense fallback={<LoadingScreen />}><GovSpace /></Suspense></RequireLogin>} />
+          <Route path="/gov/:tab?/:sub?" element={<RequireLogin><Suspense fallback={<LoadingScreen />}><GovSpace /></Suspense></RequireLogin>} />
           <Route path="/stock/:tab?" element={<RequireLogin><StockSpace /></RequireLogin>} />
           <Route path="/growth" element={<RequireLogin><GrowthSpace /></RequireLogin>} />
           <Route path="/me" element={<RequireLogin><MePage /></RequireLogin>} />

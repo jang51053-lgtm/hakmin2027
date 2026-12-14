@@ -14,28 +14,130 @@ import { useToast } from '../../lib/useToast'
 import { DutyPanel } from './DutyPanel'
 import { Empty, GovButton, GovCard } from './govUi'
 
+/** 행정부 메뉴: 왼쪽 목차 카드를 누르면 그 기능만 오른쪽에 열린다 (주소 /gov/executive/:sub) */
+const SECTIONS = [
+  { id: 'orders', icon: '📣', name: '행정명령', hint: '대통령이 내린 교실 공지' },
+  { id: 'complaints', icon: '📬', name: '민원', hint: '대통령에게 바란다 · 학급 민원' },
+  { id: 'reports', icon: '📋', name: '부처별 주간 보고', hint: '장관의 이번 주 보고' },
+  { id: 'duty', icon: '🧹', name: '시민의무', hint: '청소구역 현황과 배정' },
+  { id: 'treasury', icon: '🏦', name: '국고', hint: '국고 잔액과 거래' },
+  { id: 'tax', icon: '🧾', name: '추가 세금', hint: '보유세 · 정액세 징수' },
+  { id: 'budget', icon: '💰', name: '예산안', hint: '국고로 살 것과 집행' },
+] as const
+
+type SectionId = (typeof SECTIONS)[number]['id']
+
 /** 행정부: 행정명령, 민원, 부처별 주간 보고, 시민의무, 국고, 예산안 — D-018, D-020 */
-export function ExecutiveTab({ onChange }: { onChange?: () => void }) {
+export function ExecutiveTab({ sub, onChange }: { sub?: string; onChange?: () => void }) {
+  const current: SectionId = SECTIONS.some((x) => x.id === sub) ? (sub as SectionId) : 'orders'
+  const badges = useExecutiveBadges(current)
+  const section = SECTIONS.find((x) => x.id === current)!
+
   return (
-    <>
-      <OrdersPanel onChange={onChange} />
-      <ComplaintsPanel />
-      <ReportsPanel />
-      <DutyPanel />
-      <TreasuryPanel />
-      <ExtraTaxPanel />
-      <BudgetPanel />
-    </>
+    <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 md:grid-cols-[14.5rem_minmax(0,1fr)] md:gap-6 lg:grid-cols-[16.5rem_minmax(0,1fr)]">
+      <nav aria-label="행정부 메뉴" className="min-w-0 md:sticky md:top-40">
+        <p className="mb-2 hidden px-1 text-xs font-black tracking-wide text-gray-400 md:block">행정부 메뉴</p>
+        <ul className="scrollbar-hide -mx-4 flex gap-2 overflow-x-auto px-4 pb-1 md:mx-0 md:flex-col md:overflow-visible md:px-0 md:pb-0">
+          {SECTIONS.map((x) => {
+            const active = x.id === current
+            const badge = badges[x.id]
+            return (
+              <li key={x.id} className="shrink-0 md:shrink">
+                <Link
+                  to={`/gov/executive/${x.id}`}
+                  aria-current={active ? 'page' : undefined}
+                  className={`group relative flex items-center gap-3 overflow-hidden rounded-xl border px-3 py-2.5 transition md:py-3 ${
+                    active
+                      ? 'border-gov-blue bg-gov-blue text-white shadow-md'
+                      : 'border-gray-100 bg-white text-gray-700 shadow-sm hover:-translate-y-0.5 hover:border-gov-gold/60 hover:shadow'
+                  }`}
+                >
+                  {active && <span aria-hidden className="absolute inset-y-0 left-0 w-1 bg-gov-gold" />}
+                  <span aria-hidden className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg text-lg ${active ? 'bg-white/15' : 'bg-gov-light'}`}>
+                    {x.icon}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center gap-1.5">
+                      <span className={`whitespace-nowrap text-sm font-black ${active ? 'text-white' : 'text-gov-blue'}`}>{x.name}</span>
+                      {badge && (
+                        <span className={`whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] font-black ${active ? 'bg-gov-gold text-gov-blue' : badge.tone}`}>{badge.text}</span>
+                      )}
+                    </span>
+                    <span className={`hidden truncate text-[11px] md:block ${active ? 'text-white/70' : 'text-gray-400'}`}>{x.hint}</span>
+                  </span>
+                </Link>
+              </li>
+            )
+          })}
+        </ul>
+      </nav>
+
+      <div className="min-w-0 space-y-4">
+        <div className="flex items-center gap-2 text-xs font-bold text-gray-400">
+          <span>행정부</span>
+          <span aria-hidden>›</span>
+          <span className="text-gov-blue">
+            {section.icon} {section.name}
+          </span>
+        </div>
+        <ExecutiveSection id={current} onChange={onChange} />
+      </div>
+    </div>
   )
 }
 
+function ExecutiveSection({ id, onChange }: { id: SectionId; onChange?: () => void }) {
+  switch (id) {
+    case 'orders':
+      return <OrdersPanel onChange={onChange} />
+    case 'complaints':
+      return <ComplaintsPanel />
+    case 'reports':
+      return <ReportsPanel />
+    case 'duty':
+      return <DutyPanel />
+    case 'treasury':
+      return <TreasuryPanel />
+    case 'tax':
+      return <ExtraTaxPanel />
+    case 'budget':
+      return <BudgetPanel />
+  }
+}
+
+type Badge = { text: string; tone: string }
+
+/** 목차 카드의 작은 알림 (시행 중 행정명령, 답변 대기 민원). 메뉴를 옮길 때마다 새로 읽는다. 실패하면 조용히 비운다. */
+function useExecutiveBadges(current: SectionId): Partial<Record<SectionId, Badge>> {
+  const { state } = useData(async () => {
+    const [orders, complaints] = await Promise.allSettled([repo.listOrders(), repo.listComplaints()])
+    return {
+      activeOrders: orders.status === 'fulfilled' ? orders.value.filter((o) => o.status === 'active').length : 0,
+      waiting: complaints.status === 'fulfilled' ? complaints.value.filter((c) => !c.answer).length : 0,
+    }
+  }, [current])
+  if (state.status !== 'ok') return {}
+  const out: Partial<Record<SectionId, Badge>> = {}
+  if (state.data.activeOrders > 0) out.orders = { text: `시행 ${state.data.activeOrders}`, tone: 'bg-amber-100 text-amber-800' }
+  if (state.data.waiting > 0) out.complaints = { text: `대기 ${state.data.waiting}`, tone: 'bg-red-50 text-up' }
+  return out
+}
+
 function ExtraTaxPanel() {
-  const { state } = useData(() => repo.getExtraTaxes())
-  if (state.status !== 'ok' || !state.data) return null
+  const { state, reload } = useData(() => repo.getExtraTaxes())
+  if (state.status !== 'ok' || !state.data) {
+    return (
+      <GovCard title="🧾 추가 세금">
+        <DataView state={state} onRetry={reload}>
+          {() => <Empty>아직 정한 추가 세금이 없어요. 법으로 보유세나 정액세를 정하면 여기에 보여요.</Empty>}
+        </DataView>
+      </GovCard>
+    )
+  }
   const { rates, runs, monthlyDay, month } = state.data
 
   return (
-    <GovCard title="추가 세금">
+    <GovCard title="🧾 추가 세금">
       <dl className="grid gap-2 sm:grid-cols-2">
         {EXTRA_TAX_KEYS.map((key) => (
           <div key={key} className="flex items-center justify-between gap-2 rounded-lg bg-gov-light px-3 py-2 text-sm">
