@@ -2,7 +2,8 @@ import { NavLink, Navigate, useParams } from 'react-router-dom'
 import { OrderNotice } from '../../components/OrderNotice'
 import { UserChip } from '../../components/UserChip'
 import { repo } from '../../data'
-import { useData } from '../../lib/useData'
+import { won } from '../../lib/format'
+import { useAutoRefresh, useData } from '../../lib/useData'
 import { ExecutiveTab } from './ExecutiveTab'
 import { JudicialTab } from './JudicialTab'
 import { LegislativeTab } from './LegislativeTab'
@@ -23,6 +24,10 @@ type TabId = (typeof TABS)[number]['id']
 export function GovSpace() {
   const { tab, sub } = useParams()
   const assembly = useData(() => repo.getAssembly())
+  const treasury = useData(() => repo.getTreasury())
+  // 머리(국고·표결 수)는 30초마다 조용히 맞춘다
+  useAutoRefresh(treasury.refresh, 30_000)
+  useAutoRefresh(assembly.refresh, 30_000)
   if (!TABS.some((t) => t.id === tab)) return <Navigate to="/gov/executive" replace />
   const current = assembly.state.status === 'ok' ? assembly.state.data.current : undefined
   const voting = assembly.state.status === 'ok' ? assembly.state.data.bills.filter((b) => b.status === 'voting').length : 0
@@ -40,7 +45,15 @@ export function GovSpace() {
             </div>
             <span className="ml-2 hidden rounded-lg bg-white/10 px-3 py-1.5 text-sm font-bold sm:block">현재 회기: {current?.title ?? '없음'}</span>
           </div>
-          <UserChip tone="gov" />
+          <div className="flex items-center gap-2">
+            {treasury.state.status === 'ok' && (
+              <div className="rounded-lg bg-white/10 px-3 py-1.5 text-right leading-tight" title={`실물 예산 약 ${won(Math.floor(treasury.state.data.balance / treasury.state.data.ratio))}`}>
+                <p className="text-[10px] font-bold text-gov-gold">🏦 국고</p>
+                <p className="text-base font-black sm:text-lg">{won(treasury.state.data.balance)}</p>
+              </div>
+            )}
+            <UserChip tone="gov" />
+          </div>
         </div>
       </header>
 
@@ -67,7 +80,14 @@ export function GovSpace() {
 
       <main className="mx-auto w-full max-w-7xl space-y-6 px-4 py-8 sm:px-6 lg:px-8">
         <OrderNotice />
-        <GovTab tab={tab as TabId} sub={sub} onChange={assembly.reload} />
+        <GovTab
+          tab={tab as TabId}
+          sub={sub}
+          onChange={() => {
+            assembly.reload()
+            treasury.refresh()
+          }}
+        />
       </main>
     </div>
   )

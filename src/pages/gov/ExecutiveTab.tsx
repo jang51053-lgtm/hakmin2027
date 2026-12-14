@@ -20,7 +20,7 @@ const SECTIONS = [
   { id: 'complaints', icon: '📬', name: '민원', hint: '대통령에게 바란다 · 학급 민원' },
   { id: 'reports', icon: '📋', name: '부처별 주간 보고', hint: '장관의 이번 주 보고' },
   { id: 'duty', icon: '🧹', name: '시민의무', hint: '청소구역 현황과 배정' },
-  { id: 'treasury', icon: '🏦', name: '국고', hint: '국고 잔액과 거래' },
+  { id: 'treasury', icon: '🏦', name: '국고 거래 내역', hint: '들어오고 나간 돈' },
   { id: 'tax', icon: '🧾', name: '추가 세금', hint: '보유세 · 정액세 징수' },
   { id: 'budget', icon: '💰', name: '예산안', hint: '국고로 살 것과 집행' },
 ] as const
@@ -487,36 +487,24 @@ function ReportsPanel() {
   )
 }
 
-/** 국고 현황: 잔액은 모두에게, 거래 내역은 국고 관리 권한(은행 총재)과 교사에게 (D-020, D-022) */
+/** 국고 거래 내역: 잔액은 학민정부 머리에 늘 보이고, 여기서는 거래만. 내역은 국고 관리 권한(은행 총재)과 교사에게 (D-020, D-022) */
 function TreasuryPanel() {
   const { state, reload } = useData(() => repo.getTreasury())
   return (
-    <GovCard title="🏦 국고">
+    <GovCard title="🏦 국고 거래 내역">
       <DataView state={state} onRetry={reload}>
-        {(t) => (
-          <div className="grid gap-5 lg:grid-cols-[18rem_1fr]">
-            <div className="rounded-2xl bg-gov-blue p-5 text-white">
-              <p className="text-xs font-bold text-gov-gold">국고 잔액</p>
-              <p className="mt-1 text-3xl font-black">{won(t.balance)}</p>
-              <p className="mt-2 text-sm text-white/80">실물 예산 약 {won(Math.floor(t.balance / t.ratio))}</p>
-              <p className="mt-1 text-[11px] text-white/60">
-                국고 {t.ratio} : 실물 1 · 기본금 {won(t.base)}
-              </p>
-            </div>
-            <div>
-              {t.recent ? (
-                <>
-                  <h4 className="mb-1 text-sm font-black text-gray-600">최근 국고 거래 (은행 총재·교사만 보여요)</h4>
-                  <LedgerList items={t.recent.slice(0, 10)} perspective={{ kind: 'treasury' }} />
-                </>
-              ) : (
-                <p className="rounded-xl bg-gov-light p-4 text-sm text-gray-500">
-                  세금·벌금·상점 매출·수수료가 국고로 들어오고, 월급·이자·의뢰 보상·예산이 국고에서 나가요. 자세한 내역은 은행 총재가 관리해요.
-                </p>
-              )}
-            </div>
-          </div>
-        )}
+        {(t) =>
+          t.recent ? (
+            <>
+              <p className="mb-2 text-xs text-gray-500">최근 거래 {Math.min(t.recent.length, 30)}건 · 은행 총재와 선생님만 볼 수 있어요.</p>
+              <LedgerList items={t.recent.slice(0, 30)} perspective={{ kind: 'treasury' }} />
+            </>
+          ) : (
+            <p className="rounded-xl bg-gov-light p-4 text-sm text-gray-500">
+              세금·벌금·상점 매출·수수료가 국고로 들어오고, 월급·이자·의뢰 보상·예산이 국고에서 나가요. 자세한 거래 내역은 은행 총재가 관리해요.
+            </p>
+          )
+        }
       </DataView>
     </GovCard>
   )

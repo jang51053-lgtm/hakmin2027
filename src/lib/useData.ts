@@ -47,5 +47,29 @@ export function useData<T>(load: () => Promise<T>, deps: unknown[] = []) {
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- 호출하는 쪽이 넘긴 deps가 바뀔 때만 다시 읽는다
   }, deps)
 
-  return { state, reload }
+  /** 화면을 유지한 채 새로 읽는다. 잠깐 실패해도 오류 화면으로 바꾸지 않는다 (자동 새로고침용) */
+  const refresh = useCallback(() => {
+    loadRef
+      .current()
+      .then((data) => aliveRef.current && setState({ status: 'ok', data }))
+      .catch((error: Error) => {
+        if (error instanceof DataError && error.code === 'auth') window.dispatchEvent(new Event(AUTH_EXPIRED))
+      })
+  }, [])
+
+  return { state, reload, refresh }
+}
+
+/**
+ * 화면이 보이는 동안 ms마다 조용히 새로 읽는다 (회의·표결처럼 여럿이 함께 보는 화면).
+ * 태블릿을 덮어 두면 멈춘다.
+ */
+export function useAutoRefresh(refresh: () => void, ms: number, enabled = true) {
+  useEffect(() => {
+    if (!enabled) return
+    const id = window.setInterval(() => {
+      if (document.visibilityState === 'visible') refresh()
+    }, ms)
+    return () => window.clearInterval(id)
+  }, [refresh, ms, enabled])
 }

@@ -401,7 +401,7 @@ export class MockRepository implements DataRepository {
     const permissions = p.permissions.filter((k) => PERMISSION_KEYS.includes(k))
     return this.mutate((db) => {
       if (db.positions.some((x) => x.name === name && x.id !== p.id)) throw new DataError('invalid', '같은 이름의 직책이 있어요.')
-      const next: Position = { id: p.id ?? newId(), name, alias: p.alias?.trim() || undefined, permissions, salaryPolicy: p.salaryPolicy }
+      const next: Position = { id: p.id ?? newId(), name, alias: p.alias?.trim() || undefined, permissions, salaryPolicy: p.salaryPolicy, isDuty: p.isDuty || undefined }
       const i = db.positions.findIndex((x) => x.id === next.id)
       if (i >= 0) db.positions[i] = next
       else db.positions.push(next)

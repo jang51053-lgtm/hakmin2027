@@ -65,7 +65,7 @@ export function PeopleTab() {
                   right={
                     <div className="flex gap-2">
                       <button className="btn bg-stock-sub2 px-3 py-2 text-sm text-stock-ink2" onClick={() => setModal({ kind: 'positions' })}>
-                        🎖️ 직책 템플릿 ({positions.length})
+                        🎖️ 직업·청소구역 ({positions.length})
                       </button>
                       <button className="btn bg-gov-blue px-3 py-2 text-sm text-white" onClick={() => setModal({ kind: 'add' })}>
                         + 학생 추가
@@ -270,17 +270,26 @@ function AssignModal({
   return (
     <Modal title={`${student.name}에게 직책 주기`} onClose={onClose}>
       {options.length === 0 ? (
-        <p className="text-sm text-stock-ink3">줄 수 있는 직책이 없어요. 직책 템플릿에서 새로 만드세요.</p>
+        <p className="text-sm text-stock-ink3">줄 수 있는 직책이 없어요. '직업·청소구역'에서 새로 만드세요.</p>
       ) : (
         <div className="space-y-3">
           <Label text="직책">
             <select className="field" value={positionId} onChange={(e) => setPositionId(e.target.value)}>
-              {options.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                  {p.alias ? ` (${p.alias})` : ''}
-                </option>
-              ))}
+              {[
+                { label: '💼 직업', list: options.filter((p) => !p.isDuty) },
+                { label: '🧹 청소구역', list: options.filter((p) => p.isDuty) },
+              ]
+                .filter((g) => g.list.length > 0)
+                .map((g) => (
+                  <optgroup key={g.label} label={g.label}>
+                    {g.list.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                        {p.alias ? ` (${p.alias})` : ''}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
             </select>
           </Label>
           {pos && (
@@ -455,7 +464,7 @@ function StudentModal({ student, onClose, onDone }: { student: Student; onClose:
   )
 }
 
-/** 직책 템플릿 편집: 이름, 원래 이름, 월급(법의 정책 값), 권한 묶음 */
+/** 직업·청소구역 편집. 직업: 이름, 원래 이름, 월급(법의 정책 값), 권한 묶음. 청소구역: 이름만 (월급은 시민의무 수당) */
 function PositionsModal({
   positions,
   active,
@@ -470,7 +479,25 @@ function PositionsModal({
   onChanged: () => void
 }) {
   const [editing, setEditing] = useState<(Omit<Position, 'id'> & { id?: string }) | null>(null)
+  const [newDuty, setNewDuty] = useState('')
   const { run, busy, error } = useAction()
+  const jobs = positions.filter((p) => !p.isDuty)
+  const duties = positions.filter((p) => p.isDuty)
+  const holdersOf = (id: string) => active.filter((a) => a.positionId === id).length
+
+  const addDuty = () => {
+    const name = newDuty.trim()
+    if (!name) return
+    void run(
+      () => repo.savePosition({ name, permissions: [], isDuty: true, salaryPolicy: 'salary.duty' }),
+      () => {
+        setNewDuty('')
+        onChanged()
+      },
+    )
+  }
+  const remove = (p: Position) =>
+    confirm(`${p.name}${p.isDuty ? ' 청소구역' : ' 직업'}을 지울까요?`) && run(() => repo.deletePosition(p.id), () => onChanged())
 
   const save = () =>
     editing &&
@@ -487,17 +514,20 @@ function PositionsModal({
     setEditing({ ...editing, permissions: editing.permissions.includes(k) ? editing.permissions.filter((x) => x !== k) : [...editing.permissions, k] })
 
   return (
-    <Modal title="직책 템플릿" onClose={onClose} wide>
+    <Modal title={editing ? (editing.isDuty ? '청소구역 고치기' : editing.id ? '직업 고치기' : '새 직업') : '직업·청소구역'} onClose={onClose} wide>
       {editing ? (
         <div className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2">
-            <Label text="직책 이름">
+            <Label text={editing.isDuty ? '청소구역 이름' : '직업 이름'}>
               <input className="field" value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} />
             </Label>
-            <Label text="원래 부르던 이름 (선택)">
-              <input className="field" value={editing.alias ?? ''} onChange={(e) => setEditing({ ...editing, alias: e.target.value })} />
-            </Label>
+            {!editing.isDuty && (
+              <Label text="원래 부르던 이름 (선택)">
+                <input className="field" value={editing.alias ?? ''} onChange={(e) => setEditing({ ...editing, alias: e.target.value })} />
+              </Label>
+            )}
           </div>
+          {!editing.isDuty && (
           <Label text="월급" hint="월급 금액은 공무원 보수법의 정책 값이에요. 법전에서 바꿀 수 있어요.">
             <select
               className="field"
@@ -512,10 +542,8 @@ function PositionsModal({
               ))}
             </select>
           </Label>
-          <label className="flex items-center gap-2 text-sm font-bold">
-            <input type="checkbox" className="h-4 w-4" checked={!!editing.isDuty} onChange={(e) => setEditing({ ...editing, isDuty: e.target.checked || undefined })} />
-            시민의무 (청소구역 등) — 시민의무 배정 권한(환경부 장관 등)도 줄 수 있어요
-          </label>
+          )}
+          {!editing.isDuty && (
           <div className="space-y-3">
             {PERMISSION_GROUPS.map((g) => (
               <fieldset key={g.name}>
@@ -531,6 +559,7 @@ function PositionsModal({
               </fieldset>
             ))}
           </div>
+          )}
           <ErrorText>{error}</ErrorText>
           <div className="flex gap-2">
             <button className="btn flex-1 bg-stock-sub2 py-3 text-stock-ink2" onClick={() => setEditing(null)}>
@@ -542,42 +571,79 @@ function PositionsModal({
           </div>
         </div>
       ) : (
-        <div className="space-y-3">
-          <button className="btn w-full border-2 border-dashed border-stock-line py-3 text-stock-ink3" onClick={() => setEditing({ name: '', permissions: [] })}>
-            + 새 직책 만들기
-          </button>
+        <div className="space-y-6">
           <ErrorText>{error}</ErrorText>
-          <ul className="space-y-2">
-            {positions.map((p) => {
-              const holders = active.filter((a) => a.positionId === p.id).length
-              return (
+          <section>
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <h4 className="font-black text-gov-blue">💼 직업 ({jobs.length})</h4>
+              <button className="btn bg-gov-blue px-3 py-1.5 text-sm text-white" onClick={() => setEditing({ name: '', permissions: [] })}>
+                + 새 직업
+              </button>
+            </div>
+            <p className="mb-2 text-xs text-stock-ink4">대통령, 장관, 은행 총재처럼 권한과 월급이 있는 일이에요.</p>
+            <ul className="space-y-2">
+              {jobs.map((p) => (
                 <li key={p.id} className="rounded-xl bg-stock-sub p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-bold">
                       {p.name}
                       {p.alias && <span className="ml-1 text-xs text-stock-ink4">({p.alias})</span>}
                       <span className="ml-2 text-xs font-bold text-stock-ink3">
-                        월급 {p.salaryPolicy ? formatPolicy(p.salaryPolicy, policies[p.salaryPolicy]) : '없음'} · {holders}명
+                        월급 {p.salaryPolicy ? formatPolicy(p.salaryPolicy, policies[p.salaryPolicy]) : '없음'} · {holdersOf(p.id)}명
                       </span>
                     </span>
                     <span className="flex gap-1">
                       <button className="btn bg-white px-3 py-1 text-xs text-stock-ink2" onClick={() => setEditing(p)}>
                         고치기
                       </button>
-                      <button
-                        className="btn bg-white px-3 py-1 text-xs text-up"
-                        disabled={busy}
-                        onClick={() => confirm(`${p.name} 직책을 지울까요?`) && run(() => repo.deletePosition(p.id), () => onChanged())}
-                      >
+                      <button className="btn bg-white px-3 py-1 text-xs text-up" disabled={busy} onClick={() => remove(p)}>
                         지우기
                       </button>
                     </span>
                   </div>
                   <p className="mt-1 text-xs text-stock-ink3">{p.permissions.map((k) => PERMISSIONS[k]).join(' · ') || '권한 없음'}</p>
                 </li>
-              )
-            })}
-          </ul>
+              ))}
+            </ul>
+          </section>
+
+          <section>
+            <h4 className="mb-1 font-black text-gov-blue">🧹 청소구역 ({duties.length})</h4>
+            <p className="mb-2 text-xs text-stock-ink4">
+              시민의무예요. 맡은 학생은 월급에 시민의무 수당({formatPolicy('salary.duty', policies['salary.duty'])})이 더해지고, 환경부 장관이 배정할 수 있어요.
+            </p>
+            <div className="mb-2 flex gap-2">
+              <input
+                className="field"
+                placeholder="새 청소구역 이름 (예: 창문, 신발장)"
+                value={newDuty}
+                onChange={(e) => setNewDuty(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && addDuty()}
+              />
+              <button className="btn shrink-0 bg-gov-blue px-4 text-sm text-white" disabled={busy || !newDuty.trim()} onClick={addDuty}>
+                추가
+              </button>
+            </div>
+            <ul className="grid gap-2 sm:grid-cols-2">
+              {duties.map((p) => (
+                <li key={p.id} className="flex items-center justify-between gap-2 rounded-xl bg-stock-sub px-3 py-2">
+                  <span className="font-bold">
+                    {p.name}
+                    <span className="ml-2 text-xs font-bold text-stock-ink3">{holdersOf(p.id)}명</span>
+                  </span>
+                  <span className="flex gap-1">
+                    <button className="btn bg-white px-3 py-1 text-xs text-stock-ink2" onClick={() => setEditing(p)}>
+                      이름 바꾸기
+                    </button>
+                    <button className="btn bg-white px-3 py-1 text-xs text-up" disabled={busy} onClick={() => remove(p)}>
+                      지우기
+                    </button>
+                  </span>
+                </li>
+              ))}
+              {duties.length === 0 && <li className="text-sm text-stock-ink4">아직 청소구역이 없어요.</li>}
+            </ul>
+          </section>
         </div>
       )}
     </Modal>

@@ -11,7 +11,7 @@ type Identity = { role: 'teacher'; email: string } | { role: 'student'; studentI
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
 const ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!
-const sql = postgres(Deno.env.get('SUPABASE_DB_URL')!, { prepare: false, max: 3 })
+const sql = postgres(Deno.env.get('SUPABASE_DB_URL')!, { prepare: false, max: 5 })
 const admin = createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false, autoRefreshToken: false } })
 
 const ALLOWED_ORIGINS = ['https://jang51053-lgtm.github.io', 'http://localhost:5173', 'http://127.0.0.1:5173']
@@ -160,32 +160,35 @@ Deno.serve(async (req) => {
     verified = pw
   }
 
-  // 2)~4) 읽고, 실행하고, 바뀌었으면 저장. 그 사이 다른 사람이 저장했으면 다시 한다.
-  for (let attempt = 0; attempt < 6; attempt++) {
-    const [row] = await sql`select version, data::text as data from private.app_state where id = 1`
-    const out = await runMethod(method, args, identity, row?.data ?? null, verified)
-    if (!out.data) return reply(req, out.ok ? { ok: true, result: out.result } : { ok: false, ...out.error })
+  // 2) 먼저 잠그지 않고 읽어서 실행해 본다. 읽기만 하는 기능(대부분)은 여기서 끝난다.
+  const [peek] = await sql`select data::text as data from private.app_state where id = 1`
+  const first = await runMethod(method, args, identity, peek?.data ?? null, verified)
+  if (!first.data) return reply(req, first.ok ? { ok: true, result: first.result } : { ok: false, ...first.error })
 
-    const saved = await sql.begin(async (tx) => {
-      if (row) {
-        await snapshot(tx)
-        const r = await tx`update private.app_state set data = ${out.data}::text::jsonb, version = version + 1, updated_at = now()
-                           where id = 1 and version = ${row.version} returning version`
-        return r.length > 0
-      }
-      const r = await tx`insert into private.app_state (id, version, data) values (1, 1, ${out.data}::text::jsonb) on conflict (id) do nothing returning version`
-      return r.length > 0
-    })
-    if (!saved) continue
+  // 3)~4) 바꾸는 기능은 줄을 잠그고 최신 데이터로 다시 실행해서 저장한다.
+  //    여럿이 동시에 표결해도 한 명씩 차례로 처리되어 아무도 실패하지 않는다.
+  const out = await sql.begin(async (tx) => {
+    const [row] = await tx`select version, data::text as data from private.app_state where id = 1 for update`
+    const o = await runMethod(method, args, identity, row?.data ?? null, verified)
+    if (!o.data) return o
+    if (row) {
+      await snapshot(tx)
+      await tx`update private.app_state set data = ${o.data}::text::jsonb, version = version + 1, updated_at = now() where id = 1`
+    } else {
+      const r = await tx`insert into private.app_state (id, version, data) values (1, 1, ${o.data}::text::jsonb) on conflict (id) do nothing returning version`
+      if (r.length === 0) throw new Error('동시에 처음 만들기')
+    }
+    return o
+  })
 
-    // 5) 학생 로그인 계정 맞추기 (저장한 뒤에)
+  // 5) 학생 로그인 계정 맞추기 (저장한 뒤에)
+  if (out.data) {
     try {
       await syncAuth(out.passwords, out.students)
     } catch (e) {
       console.error('syncAuth', e)
-      return fail(req, 'invalid', '저장은 됐지만 학생 로그인 계정을 맞추지 못했어요. 비밀번호 초기화로 다시 시도해 주세요.')
+      return fail(req, 'invalid', '저장은 됐지만 학생 로그인 계정을 맞추지 못했어요. 비밀번호 재발급으로 다시 시도해 주세요.')
     }
-    return reply(req, out.ok ? { ok: true, result: out.result } : { ok: false, ...out.error })
   }
-  return fail(req, 'network', '사용하는 사람이 많아요. 잠시 뒤 다시 해 주세요.')
+  return reply(req, out.ok ? { ok: true, result: out.result } : { ok: false, ...out.error })
 })

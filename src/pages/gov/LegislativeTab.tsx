@@ -8,7 +8,7 @@ import { POLICY_DEFS, POLICY_KEYS, formatPolicy, type Policies, type PolicyKey }
 import { BILL_KIND_LABEL, REMOVAL_LABEL, VOTE_LABEL, type AssemblyView, type BillChange, type BillStatus, type BillView, type Law, type Student, type VoteChoice } from '../../data/types'
 import { shortDate, won } from '../../lib/format'
 import { useAction } from '../../lib/useAction'
-import { useData } from '../../lib/useData'
+import { useAutoRefresh, useData } from '../../lib/useData'
 import { usePermissions } from '../../lib/usePermissions'
 import { useToast } from '../../lib/useToast'
 import { Empty, GovButton, GovCard } from './govUi'
@@ -37,6 +37,13 @@ export function LegislativeTab({ sub, onChange }: { sub?: string; onChange?: () 
     const [assembly, students, laws, policies] = await Promise.all([repo.getAssembly(), repo.listStudents(), repo.listLaws(), repo.getPolicies()])
     return { assembly, students, laws, policies }
   })
+  // 회의 중에는 법안·표결 상황만 4초마다 새로 읽어 모두의 화면을 맞춘다 (회기가 열렸거나 표결 중일 때만)
+  const live = useData(() => repo.getAssembly())
+  const liveNow =
+    live.state.status === 'ok' && (!!live.state.data.current || live.state.data.bills.some((b) => b.status === 'voting'))
+  useAutoRefresh(live.refresh, 4_000, liveNow)
+  const view: typeof state =
+    state.status === 'ok' && live.state.status === 'ok' ? { status: 'ok', data: { ...state.data, assembly: live.state.data } } : state
   const [proposing, setProposing] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [openId, setOpenId] = useState<string | null>(null)
@@ -44,12 +51,13 @@ export function LegislativeTab({ sub, onChange }: { sub?: string; onChange?: () 
   const refresh = (msg?: string) => {
     if (msg) toast.show(msg)
     reload()
+    live.refresh()
     onChange?.()
   }
 
   if (sub === 'code') {
     return (
-      <DataView state={state} onRetry={reload}>
+      <DataView state={view} onRetry={reload}>
         {(d) => <LawCode laws={d.laws} policies={d.policies} />}
       </DataView>
     )
@@ -57,7 +65,7 @@ export function LegislativeTab({ sub, onChange }: { sub?: string; onChange?: () 
 
   return (
     <>
-      <DataView state={state} onRetry={reload}>
+      <DataView state={view} onRetry={reload}>
         {(d) => {
           const opened = d.assembly.bills.find((b) => b.id === openId)
           const editing = d.assembly.bills.find((b) => b.id === editingId)

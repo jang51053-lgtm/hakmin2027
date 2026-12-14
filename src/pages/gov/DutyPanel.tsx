@@ -19,10 +19,18 @@ export function DutyPanel() {
   const toast = useToast()
   const { run, busy, error } = useAction()
   const manage = can('duty.assign')
+  const [editMode, setEditMode] = useState(false)
 
   return (
     <section className="rounded-xl border border-gray-100 bg-white p-5 shadow-sm">
-      <h3 className="text-lg font-black text-gov-blue">🧹 시민의무 (청소구역)</h3>
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-lg font-black text-gov-blue">🧹 시민의무 (청소구역)</h3>
+        {manage && (
+          <button className="btn bg-gov-light px-3 py-1.5 text-sm text-gov-blue" onClick={() => setEditMode(!editMode)}>
+            {editMode ? '완료' : '배정 바꾸기'}
+          </button>
+        )}
+      </div>
       <DataView state={state} onRetry={reload}>
         {({ duties, assignments, students, policies }) => {
           const nameOf = (id: string) => students.find((s) => s.id === id)?.name ?? '학생'
@@ -32,6 +40,24 @@ export function DutyPanel() {
                 시민의무를 맡으면 월급에 {formatPolicy('salary.duty', policies['salary.duty'])}이 더해져요 (공무원 보수법). {manage ? '배정과 해제 이력은 남아요.' : '배정은 환경부 장관이 해요.'}
               </p>
               <ErrorText>{error}</ErrorText>
+              {!editMode && (
+                <ul className="mt-3 divide-y divide-gray-100">
+                  {duties.map((d) => {
+                    const names = assignments.filter((a) => a.positionId === d.id).map((a) => nameOf(a.studentId))
+                    return (
+                      <li key={d.id} className="flex items-baseline gap-2 py-2.5">
+                        <span className="w-28 shrink-0 font-bold text-gov-blue sm:w-36">{d.name}</span>
+                        <span className="text-gray-300" aria-hidden>
+                          ›
+                        </span>
+                        <span className={names.length ? 'font-bold text-gray-700' : 'text-sm text-gray-400'}>{names.length ? names.join(', ') : '비어 있음'}</span>
+                      </li>
+                    )
+                  })}
+                  {duties.length === 0 && <li className="py-3 text-sm text-gray-400">청소구역이 아직 없어요. 선생님이 교사 관리에서 만들어요.</li>}
+                </ul>
+              )}
+              {editMode && (
               <ul className="mt-3 grid gap-2 sm:grid-cols-2">
                 {duties.map((d) => {
                   const holders = assignments.filter((a) => a.positionId === d.id)
@@ -92,6 +118,7 @@ export function DutyPanel() {
                   )
                 })}
               </ul>
+              )}
             </>
           )
         }}
