@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Navigate } from 'react-router-dom'
 import { useAuth } from '../auth/useAuth'
 import { DataView } from '../components/DataView'
-import { AvatarMotionPreview } from '../components/avatar/AvatarMotionPreview'
+import { AvatarEditor } from '../components/avatar/AvatarEditor'
 import { UserChip } from '../components/UserChip'
 import { ErrorText, Label, Pill, Toast } from '../components/ui'
 import { repo } from '../data'
@@ -37,7 +37,7 @@ export function MePage() {
         </div>
       </header>
       <main className="mx-auto max-w-3xl space-y-5 px-4 py-6">
-        <AvatarMotionPreview />
+        <AvatarEditor key={session.studentId} studentId={session.studentId} />
         <DataView state={state} onRetry={reload}>
           {({ account, policies }) => (
             <>

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { DataView } from '../../components/DataView'
+import { AvatarRace, type RaceRunner } from '../../components/avatar/AvatarRace'
 import { ErrorText, Label, Modal, Pill, Toast } from '../../components/ui'
 import { repo } from '../../data'
 import type { LottoRound, Student } from '../../data/types'
@@ -18,7 +19,7 @@ export function LottoTab() {
   })
   const [creating, setCreating] = useState(false)
   const [granting, setGranting] = useState<LottoRound | null>(null)
-  const [drawing, setDrawing] = useState<{ round: LottoRound; names: string[] } | null>(null)
+  const [drawing, setDrawing] = useState<{ round: LottoRound; winners: string[]; names: string[]; runners: RaceRunner[] } | null>(null)
   const toast = useToast()
   const { run, busy, error } = useAction()
 
@@ -89,8 +90,15 @@ export function LottoTab() {
                               disabled={busy || total === 0}
                               onClick={() =>
                                 confirm(`${r.title} 추첨할까요?`) &&
-                                run(() => repo.drawLotto(r.id), (ids) => {
-                                  setDrawing({ round: r, names: ids.map(nameOf) })
+                                run(async () => {
+                                  const board = await repo.getGrowthBoard().catch(() => null)
+                                  const winners = await repo.drawLotto(r.id)
+                                  const avatars = new Map(board?.cards.map((card) => [card.studentId, card.avatar]))
+                                  const participants = Object.entries(r.tickets).filter(([, count]) => count > 0).map(([id]) => id)
+                                  const runners = [...new Set([...participants, ...winners])].map((id) => ({ id, name: nameOf(id), avatar: avatars.get(id) }))
+                                  return { round: r, winners, names: winners.map(nameOf), runners }
+                                }, (result) => {
+                                  setDrawing(result)
                                   reload()
                                 })
                               }
@@ -209,20 +217,16 @@ function GrantModal({ round, students, onClose, onDone }: { round: LottoRound; s
 }
 
 /** 추첨 결과 연출 (추첨 자체는 데이터 창구에서 끝남) */
-function DrawShow({ round, names, onClose }: { round: LottoRound; names: string[]; onClose: () => void }) {
+function DrawShow({ round, names, winners, runners, onClose }: { round: LottoRound; names: string[]; winners: string[]; runners: RaceRunner[]; onClose: () => void }) {
   return (
     <Modal title={`🎰 ${round.title}`} onClose={onClose}>
       <div className="space-y-3 py-6 text-center">
-        <p className="animate-bounce text-6xl">🎉</p>
-        <p className="text-sm text-stock-ink3">당첨을 축하해요!</p>
-        {names.map((n, i) => (
-          <p key={i} className="text-3xl font-black text-brand-d" style={{ animation: `fadeIn 0.6s ${i * 0.5}s both` }}>
-            {n}
-          </p>
-        ))}
-        <p className="text-sm font-bold">상금 {won(round.prize)}씩 국고에서 지급했어요.</p>
+        <AvatarRace runners={runners} winners={winners}>
+          <p className="text-sm text-stock-ink3">당첨을 축하해요!</p>
+          {names.map((n, i) => <p key={winners[i]} className="text-2xl font-black text-brand-d">{n}</p>)}
+          <p className="text-sm font-bold">상금 {won(round.prize)}씩 국고에서 지급했어요.</p>
+        </AvatarRace>
       </div>
-      <style>{'@keyframes fadeIn{from{opacity:0;transform:scale(.6)}to{opacity:1;transform:none}}'}</style>
     </Modal>
   )
 }

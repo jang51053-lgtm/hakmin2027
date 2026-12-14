@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react'
+import { Link } from 'react-router-dom'
 import { DataView } from '../../components/DataView'
 import { UserChip } from '../../components/UserChip'
 import { ErrorText, Label, Modal, Toast } from '../../components/ui'
@@ -116,7 +117,12 @@ function MyCard({ b, studentId, onDone }: { b: GrowthBoard; studentId: string; o
         card={card}
         slots={b.slots}
         big
-        footer={<p className="text-xs font-bold text-[#f3e6cf]">{b.slots - card.filled}칸 더 채우면 {card.level + 1}레벨 · 보상 {won(nextReward)}</p>}
+        footer={(
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-[#f3e6cf]">
+            <p>{b.slots - card.filled}칸 더 채우면 {card.level + 1}레벨 · 보상 {won(nextReward)}</p>
+            <Link to="/me" className="underline underline-offset-4">내 아바타 꾸미기</Link>
+          </div>
+        )}
       />
       <WoodBox>
         {!card.talent && (

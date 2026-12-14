@@ -1,3 +1,4 @@
+import { AVATAR_SLOT_KEYS, PREMIUM_AVATAR_PARTS, avatarPartForProduct, resolveAvatar, type AvatarAppearance } from '../avatar'
 import { EXTRA_TAX_KEYS, FINE_POLICY_KEYS, POLICY_DEFS, POLICY_KEYS, defaultPolicies, formatPolicy, hasExtraTaxLaw, type ExtraTaxKey, type FinePolicyKey, type Policies, type PolicyKey } from '../policies'
 import { DataError, type DataRepository } from '../repository'
 import {
@@ -101,7 +102,7 @@ const subsidyAmount = (db: MockDb, party: Party) =>
 function upgradeDb(data: Omit<MockDb, 'version'> & { version: number }): MockDb | null {
   if (!Array.isArray(data?.students) || !Array.isArray(data.ledger)) return null
   if (data.version === DB_VERSION) return { ...data, version: DB_VERSION }
-  if (![6, 7, 8].includes(data.version) || !Array.isArray(data.laws) || !data.policies || !data.settings) return null
+  if (![6, 7, 8, 9].includes(data.version) || !Array.isArray(data.laws) || !data.policies || !data.settings) return null
 
   const revision = { at: now(), by: '시스템', summary: '정당 보조금 조항 추가' }
   const assemblyLaw = data.laws.find((law) => law.id === 'assembly')
@@ -120,6 +121,7 @@ function upgradeDb(data: Omit<MockDb, 'version'> & { version: number }): MockDb 
     policies: { ...defaultPolicies(), ...data.policies },
     settings: { ...data.settings, extraTaxEnabled: data.settings.extraTaxEnabled ?? {} },
     monthlyTaxRuns: data.monthlyTaxRuns ?? [],
+    avatars: data.avatars ?? {},
   }
 }
 
@@ -726,6 +728,9 @@ export class MockRepository implements DataRepository {
   async saveShopItem(item: Omit<ShopItem, 'id'> & { id?: string }) {
     await delay()
     this.requireTeacher()
+    if (item.avatarPartId && (item.kind !== 'avatar' || !PREMIUM_AVATAR_PARTS.some((part) => part.id === item.avatarPartId))) {
+      throw new DataError('invalid', '상점에서 판매할 아바타 파츠를 확인해 주세요.')
+    }
     if (!item.name.trim()) throw new DataError('invalid', '물건 이름을 입력하세요.')
     if (!isWholeWon(item.price)) throw new DataError('invalid', '가격은 1원 이상의 정수예요.')
     if (item.stock !== null && (!Number.isInteger(item.stock) || item.stock < 0)) throw new DataError('invalid', '수량은 0 이상의 정수예요.')
@@ -752,6 +757,10 @@ export class MockRepository implements DataRepository {
     return this.mutate((db) => {
       const item = db.shopItems.find((i) => i.id === itemId && i.active)
       if (!item) throw new DataError('invalid', '지금 팔지 않는 물건이에요.')
+      const avatarPart = avatarPartForProduct(item)
+      if (avatarPart && this.ownedAvatarParts(db, s.studentId).includes(avatarPart.id)) {
+        throw new DataError('invalid', '이미 보관함에 있는 아바타 파츠예요.')
+      }
       if (item.stock !== null && item.stock <= 0) throw new DataError('invalid', '다 팔렸어요.')
       const taxPct = extraTaxRate(db, 'tax.consumption')
       const taxPaid = Math.floor(item.price * taxPct / 100)
@@ -759,7 +768,7 @@ export class MockRepository implements DataRepository {
       const purchase = post(db, { requestId, from: studentRef(s.studentId), to: { kind: 'treasury' }, amount: item.price, reason: `상점 구매: ${item.name}`, category: 'shop', by: s.name })!
       post(db, { requestId: `tax:consumption:${requestId}`, from: studentRef(s.studentId), to: { kind: 'treasury' }, amount: taxPaid, reason: `소비세 ${taxPct}%: ${item.name}`, category: 'tax', by: '자동' })
       if (item.stock !== null) item.stock -= 1
-      const inv = { id: purchase.id, studentId: s.studentId, itemId: item.id, name: item.name, icon: item.icon, kind: item.kind, price: item.price, taxPaid, boughtAt: purchase.at }
+      const inv = { id: purchase.id, studentId: s.studentId, itemId: item.id, name: item.name, icon: item.icon, kind: item.kind, avatarPartId: avatarPart?.id ?? (item.kind === 'avatar' ? '' : undefined), price: item.price, taxPaid, boughtAt: purchase.at }
       db.inventory.push(inv)
       return inv
     })
@@ -2228,6 +2237,36 @@ export class MockRepository implements DataRepository {
     return db.stamps.some((s) => s.studentId === studentId && s.kind === kind && s.date === today)
   }
 
+  private ownedAvatarParts(db: MockDb, studentId: string) {
+    const owned = new Set<string>()
+    for (const item of db.inventory) {
+      if (item.studentId !== studentId || item.liquidatedAt || item.usedAt) continue
+      const part = avatarPartForProduct({ ...item, id: item.itemId })
+      if (part) owned.add(part.id)
+    }
+    return [...owned]
+  }
+
+  async getMyAvatar() {
+    await delay()
+    const { studentId } = this.requireStudent()
+    const owned = this.ownedAvatarParts(this.db, studentId)
+    return { appearance: resolveAvatar(this.db.avatars[studentId], owned), owned }
+  }
+
+  async saveMyAvatar(appearance: AvatarAppearance) {
+    await delay()
+    const { studentId } = this.requireStudent()
+    return this.mutate((db) => {
+      const resolved = resolveAvatar(appearance, this.ownedAvatarParts(db, studentId))
+      if (!appearance || AVATAR_SLOT_KEYS.some((slot) => appearance[slot] !== resolved[slot])) {
+        throw new DataError('invalid', '사용할 수 있는 파츠만 선택해 주세요. 유료 파츠는 구매한 뒤 장착할 수 있어요.')
+      }
+      db.avatars[studentId] = resolved
+      return { ...resolved }
+    })
+  }
+
   async getGrowthBoard(): Promise<GrowthBoard> {
     await delay()
     const s = this.requireSession()
@@ -2240,6 +2279,7 @@ export class MockRepository implements DataRepository {
           const g = db.growth[st.id] ?? { level: 0, filled: 0 }
           return {
             studentId: st.id,
+            avatar: db.avatars[st.id] ? resolveAvatar(db.avatars[st.id], this.ownedAvatarParts(db, st.id)) : undefined,
             name: st.name,
             number: st.number,
             talent: st.talent,
@@ -2433,6 +2473,7 @@ export class MockRepository implements DataRepository {
         violations: [],
         polls: [],
         growth: {},
+        avatars: {},
         stamps: [],
         praise: [],
       } satisfies Partial<MockDb>)

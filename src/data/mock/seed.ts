@@ -1,4 +1,5 @@
 import { defaultPolicies, type Policies } from '../policies'
+import type { AvatarAppearance } from '../avatar'
 import type {
   GrowthStamp,
   AssemblySession,
@@ -39,7 +40,7 @@ export const MOCK_STUDENT_PASSWORD = 'hakmin1'
 export const MOCK_TEACHER = { email: 'teacher@hakmin.test', password: 'teacher1', name: '담임 선생님' }
 export const DEFAULT_PIN = '0000'
 
-export const DB_VERSION = 9
+export const DB_VERSION = 10
 
 /** 가짜 데이터 저장소 전체 모양. localStorage에 통째로 저장한다. */
 export interface MockDb {
@@ -76,6 +77,7 @@ export interface MockDb {
   polls: (Omit<Poll, 'total' | 'counts' | 'myVote'> & { votes: Record<string, number> })[]
   // 5단계
   growth: Record<string, { level: number; filled: number }>
+  avatars: Record<string, AvatarAppearance>
   stamps: GrowthStamp[]
   praise: { id: string; toId: string; fromId: string; text: string; at: string }[]
 }
@@ -158,7 +160,7 @@ const seedShop: ShopItem[] = [
   { id: 'i-hw', name: '숙제 하루 면제권', icon: '📚', price: 5000, kind: 'ticket', desc: '숙제 한 번을 면제받아요', stock: 5, active: true },
   { id: 'i-music', name: '점심 음악 신청권', icon: '🎵', price: 1000, kind: 'ticket', desc: '점심시간에 듣고 싶은 노래 한 곡', stock: null, active: true },
   { id: 'i-pencil', name: '연필', icon: '✏️', price: 500, kind: 'ticket', desc: '실물 연필 1자루 (선생님께 받기)', stock: 20, active: true },
-  { id: 'i-hat', name: '캐릭터 모자', icon: '🎩', price: 2000, kind: 'avatar', desc: '2D 캐릭터 꾸미기 아이템 (8단계에서 연결)', stock: null, active: true },
+  { id: 'i-hat', name: '별 모자', icon: '🎩', price: 2000, kind: 'avatar', avatarPartId: 'party-hat', desc: '구매한 뒤 내 정보에서 장착하세요', stock: null, active: true },
 ]
 
 const seedInventory: InventoryItem[] = [
@@ -347,6 +349,7 @@ export function createSeedDb(): MockDb {
     payrollRuns: [],
     economy: {},
     monthlyTaxRuns: [],
+    avatars: {},
     ...seedGov(),
     ...seedGrowth(),
   })

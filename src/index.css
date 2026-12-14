@@ -81,3 +81,19 @@ body {
   font-size: 0.95rem;
 }
 .field:focus { outline: 2px solid var(--color-brand); outline-offset: -1px; }
+.avatar-closed-eyes { opacity: 0; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .avatar-open-eyes { animation: avatar-open-eyes 5s steps(1, end) infinite; }
+  .avatar-closed-eyes { animation: avatar-closed-eyes 5s steps(1, end) infinite; }
+}
+
+@keyframes avatar-open-eyes {
+  0%, 98% { opacity: 1; }
+  96% { opacity: 0; }
+}
+
+@keyframes avatar-closed-eyes {
+  0%, 98% { opacity: 0; }
+  96% { opacity: 1; }
+}

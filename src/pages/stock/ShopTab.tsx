@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { DataView } from '../../components/DataView'
 import { ErrorText, Label, Modal, Pill, Toast } from '../../components/ui'
 import { repo } from '../../data'
+import { PREMIUM_AVATAR_PARTS, avatarPartForProduct } from '../../data/avatar'
 import type { InventoryItem, ShopItem } from '../../data/types'
 import { shortDate, won } from '../../lib/format'
 import { useAction } from '../../lib/useAction'
@@ -39,7 +40,10 @@ export function ShopTab() {
               </div>
               <p className="mb-3 text-xs text-stock-ink3">산 돈은 국고로 들어가 월급과 학급 예산이 돼요. 현장 결제(QR·RFID)는 7단계에서 붙여요.</p>
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {items.map((it) => (
+                {items.map((it) => {
+                  const part = avatarPartForProduct(it)
+                  const owned = part && inventory.some((inv) => !inv.usedAt && !inv.liquidatedAt && avatarPartForProduct({ ...inv, id: inv.itemId })?.id === part.id)
+                  return (
                   <div key={it.id} className={`rounded-2xl border p-4 ${it.active ? 'border-stock-line bg-white' : 'border-dashed border-stock-line bg-stock-sub opacity-70'}`}>
                     <div className="flex items-start justify-between gap-2">
                       <span className="text-3xl">{it.icon}</span>
@@ -56,8 +60,8 @@ export function ShopTab() {
                     </div>
                     <div className="mt-3 flex gap-2">
                       {studentId && (
-                        <button className="btn flex-1 bg-brand py-2 text-sm text-white" disabled={it.stock === 0} onClick={() => setBuying(it)}>
-                          {it.stock === 0 ? '품절' : '사기'}
+                        <button className="btn flex-1 bg-brand py-2 text-sm text-white" disabled={owned || it.stock === 0} onClick={() => setBuying(it)}>
+                          {owned ? '보유 중' : it.stock === 0 ? '품절' : '사기'}
                         </button>
                       )}
                       {isTeacher && (
@@ -67,7 +71,8 @@ export function ShopTab() {
                       )}
                     </div>
                   </div>
-                ))}
+                  )
+                })}
               </div>
             </section>
 
@@ -103,7 +108,7 @@ export function ShopTab() {
                             사용하기
                           </button>
                         ) : (
-                          <Pill tone="blue">캐릭터 아이템</Pill>
+                          <Pill tone="blue">{avatarPartForProduct({ ...inv, id: inv.itemId }) ? '내 정보에서 장착' : '캐릭터 아이템'}</Pill>
                         )}
                       </li>
                     ))}
@@ -221,11 +226,19 @@ function ItemEditor({ item, onClose, onDone }: { item: Omit<ShopItem, 'id'> & { 
           </Label>
         </div>
         <Label text="종류" hint="사용권은 체납되면 판매가로 청산돼요. 캐릭터 아이템은 청산하지 않아요.">
-          <select className="field" value={d.kind} onChange={(e) => setD({ ...d, kind: e.target.value as ShopItem['kind'] })}>
+          <select className="field" value={d.kind} onChange={(e) => setD({ ...d, kind: e.target.value as ShopItem['kind'], avatarPartId: undefined })}>
             <option value="ticket">사용권</option>
             <option value="avatar">캐릭터 아이템</option>
           </select>
         </Label>
+        {d.kind === 'avatar' && (
+          <Label text="장착 파츠">
+            <select className="field" value={d.avatarPartId ?? avatarPartForProduct({ ...d, id: d.id ?? '' })?.id ?? ''} onChange={(e) => setD({ ...d, avatarPartId: e.target.value })}>
+              <option value="">선택 안 함</option>
+              {PREMIUM_AVATAR_PARTS.map((part) => <option key={part.id} value={part.id}>{part.label}</option>)}
+            </select>
+          </Label>
+        )}
         <label className="flex items-center gap-2 text-sm font-bold">
           <input type="checkbox" className="h-4 w-4" checked={d.active} onChange={(e) => setD({ ...d, active: e.target.checked })} />
           판매 중

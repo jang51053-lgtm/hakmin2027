@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react'
+import type { AvatarAppearance } from '../../data/avatar'
 import { AvatarRig } from './AvatarRig'
 
 const strideDuration = 780
 const sampleStride = Math.PI / 2
 const jumpDuration = 650
 
-export function AvatarMotionPreview() {
+export function AvatarMotionPreview({ appearance }: { appearance: AvatarAppearance }) {
   const [running, setRunning] = useState(false)
   const [jumping, setJumping] = useState(false)
-  const [joints, setJoints] = useState(false)
   const [elapsed, setElapsed] = useState(0)
   const [reducedMotion, setReducedMotion] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches)
 
@@ -54,7 +54,7 @@ export function AvatarMotionPreview() {
   return (
     <section aria-labelledby="avatar-motion-title" className="card grid gap-4 p-5 sm:grid-cols-[minmax(0,1fr)_220px]">
       <div className="h-56 overflow-hidden rounded-2xl border border-[#e9dfd0] bg-[#f1e9db] sm:h-64">
-        <AvatarRig phase={running && !jumping ? phase : null} jumpProgress={jumping ? jumpProgress : null} joints={joints} />
+        <AvatarRig appearance={appearance} phase={running && !jumping ? phase : null} jumpProgress={jumping ? jumpProgress : null} />
       </div>
       <div className="flex flex-col justify-center gap-3">
         <h2 id="avatar-motion-title" className="text-lg font-black text-gov-blue">내 아바타</h2>
@@ -72,12 +72,6 @@ export function AvatarMotionPreview() {
             점프
           </button>
         </div>
-        {import.meta.env.DEV && (
-          <label className="flex w-fit cursor-pointer items-center gap-2 text-sm font-semibold text-wood-d">
-            <input type="checkbox" checked={joints} onChange={(event) => setJoints(event.target.checked)} className="size-4 accent-[#715031]" />
-            관절 표시
-          </label>
-        )}
       </div>
     </section>
   )

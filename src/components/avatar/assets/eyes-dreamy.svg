@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="164" height="82" viewBox="0 0 164 82" stroke="none">
+  <g>
+    <path fill="#fff4ee" d="M24 33Q47 24 64 34C60 46 52 50 44 50Q30 49 24 33Z"/>
+    <path fill="currentColor" d="M34 31Q44 26 56 31C61 36 57 46 51 48 43 52 34 45 33 39Q32 35 34 31Z"/>
+    <path fill="#37293b" opacity=".49" d="M34 30q13-4 22 1l3 6q-11-4-26 0Z"/>
+    <path d="M29 40q7 12 21 9 5-1 8-4" fill="none" stroke="#9a627d" stroke-width="1.25" stroke-linecap="round"/>
+    <path fill="#3b2a38" d="M17 26q6 4 11 3 22-7 38 4 2 2 0 4C53 31 38 31 26 36q-5 1-9-10Z"/>
+  </g>
+  <g transform="translate(164 0) scale(-1 1)">
+    <path fill="#fff4ee" d="M24 33Q47 24 64 34C60 46 52 50 44 50Q30 49 24 33Z"/>
+    <path fill="currentColor" d="M34 31Q44 26 56 31C61 36 57 46 51 48 43 52 34 45 33 39Q32 35 34 31Z"/>
+    <path fill="#37293b" opacity=".49" d="M34 30q13-4 22 1l3 6q-11-4-26 0Z"/>
+    <path d="M29 40q7 12 21 9 5-1 8-4" fill="none" stroke="#9a627d" stroke-width="1.25" stroke-linecap="round"/>
+    <path fill="#3b2a38" d="M17 26q6 4 11 3 22-7 38 4 2 2 0 4C53 31 38 31 26 36q-5 1-9-10Z"/>
+  </g>
+  <path d="M39 39q2-4 6-2 2 2-2 5-4 1-4-3Zm72 0q2-4 6-2 2 2-2 5-4 1-4-3Z" fill="#fff3e8"/>
+</svg>

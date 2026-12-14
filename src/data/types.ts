@@ -2,6 +2,7 @@
 // 마스터 플랜 v1.1 / decisions.md의 결정 번호(D-xxx)를 주석으로 남긴다.
 
 import type { ExtraTaxKey, FinePolicyKey, MonthlyTaxKey, PolicyKey, SalaryPolicyKey } from './policies'
+import type { AvatarAppearance } from './avatar'
 
 /** 시스템이 할 수 있는 일. 목록은 코드에 고정한다 (D-003). */
 export const PERMISSIONS = {
@@ -250,6 +251,7 @@ export interface ShopItem {
   price: number
   /** ticket = 사용권 (체납 시 판매가로 청산), avatar = 캐릭터 아이템 */
   kind: 'ticket' | 'avatar'
+  avatarPartId?: string
   desc?: string
   /** 남은 수량. null이면 무제한 */
   stock: number | null
@@ -264,6 +266,7 @@ export interface InventoryItem {
   name: string
   icon: string
   kind: ShopItem['kind']
+  avatarPartId?: string
   price: number
   taxPaid?: number
   boughtAt: string
@@ -706,6 +709,7 @@ export interface GrowthStamp {
 /** 성장 카드 (환경판의 학생별 카드) */
 export interface GrowthCard {
   studentId: string
+  avatar?: AvatarAppearance
   name: string
   number: number
   talent?: Talent

@@ -6,7 +6,7 @@ const TALENT_ICON: Record<string, string> = { 미술: '🎨', 체육: '⚽', 학
 
 /**
  * 성장 카드 (D-024): 캐릭터 · 이름 · 재능 · 레벨(동그란 액자) · 12칸.
- * 캐릭터 자리는 GPT 아바타 초안(AvatarRig)을 쓴다. 에셋이 나오면 avatar 슬롯만 바꾸면 된다.
+ * 캐릭터는 저장된 파츠로 렌더링하고 기본 조합으로 대체할 수 있다.
  */
 export function GrowthCardView({ card, slots, big, avatar, footer }: { card: GrowthCard; slots: number; big?: boolean; avatar?: ReactNode; footer?: ReactNode }) {
   return (
@@ -15,7 +15,7 @@ export function GrowthCardView({ card, slots, big, avatar, footer }: { card: Gro
       style={{ background: 'linear-gradient(135deg, #5a3d26, #7a5536)' }}
     >
       <div className={`flex flex-col items-center justify-between rounded-2xl bg-[#f3e6cf] ${big ? 'p-3' : 'p-1.5'}`}>
-        <div className={`w-full overflow-hidden rounded-xl bg-white/60 ${big ? 'h-32' : 'h-16'}`}>{avatar ?? <AvatarRig portrait />}</div>
+        <div className={`w-full overflow-hidden rounded-xl bg-white/60 ${big ? 'h-32' : 'h-16'}`}>{avatar ?? <AvatarRig appearance={card.avatar} portrait />}</div>
         <span className={`mt-1.5 max-w-full truncate rounded-full bg-[#e0b54a] font-black text-wood-d ${big ? 'px-4 py-1 text-sm' : 'px-2 py-0.5 text-[11px]'}`}>{card.name}</span>
       </div>
       <div className={`flex flex-col ${big ? 'gap-4' : 'gap-2'}`}>

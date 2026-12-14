@@ -35,7 +35,7 @@ const METHODS = [
   'listOrders', 'issueOrder', 'revokeOrder', 'listComplaints', 'postComplaint', 'answerComplaint', 'listReports', 'saveReport',
   'listViolations', 'recordViolation', 'reviewViolations', 'decideViolations',
   'listPolls', 'createPoll', 'votePoll', 'closePoll',
-  'getGrowthBoard', 'checkAttendance', 'checkHomework', 'giveMission', 'setTalent', 'listStamps', 'undoStamp',
+  'getGrowthBoard', 'getMyAvatar', 'saveMyAvatar', 'checkAttendance', 'checkHomework', 'giveMission', 'setTalent', 'listStamps', 'undoStamp',
   'listPraise', 'postPraise', 'deletePraise',
   'exportData', 'importData', 'resetData', 'clearClass',
 ] as const satisfies readonly (keyof DataRepository)[]

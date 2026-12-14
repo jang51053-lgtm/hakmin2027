@@ -1,4 +1,5 @@
 import type { FinePolicyKey, Policies, PolicyKey } from './policies'
+import type { AvatarAppearance } from './avatar'
 import type {
   GrowthBoard,
   GrowthStamp,
@@ -210,6 +211,8 @@ export interface DataRepository {
 
   // ── 5단계: 성장 (D-023, D-024)
   getGrowthBoard(): Promise<GrowthBoard>
+  getMyAvatar(): Promise<{ appearance: AvatarAppearance; owned: string[] }>
+  saveMyAvatar(appearance: AvatarAppearance): Promise<AvatarAppearance>
   /** 교사: 오늘 출석 전원 체크, 결석자만 뺀다 */
   checkAttendance(absentIds: string[]): Promise<StampResult>
   /** 교육부 장관·교사: 오늘 과제 낸 학생 */
