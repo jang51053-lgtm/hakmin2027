@@ -304,7 +304,7 @@ export class MockRepository implements DataRepository {
     await delay()
     const s = this.requireStudent()
     if (this.db.secrets[s.studentId].password !== current) throw new DataError('invalid', '지금 비밀번호가 맞지 않아요.')
-    if (next.length < 4) throw new DataError('invalid', '새 비밀번호는 4자 이상으로 정해 주세요.')
+    if (next.length < 6) throw new DataError('invalid', '새 비밀번호는 6자 이상으로 정해 주세요.')
     if (next === current) throw new DataError('invalid', '지금과 다른 비밀번호로 정해 주세요.')
     this.mutate((db) => {
       db.secrets[s.studentId].password = next
@@ -334,7 +334,7 @@ export class MockRepository implements DataRepository {
   async createStudents(rows: { number: number; name: string }[], initialPassword: string) {
     await delay()
     this.requireTeacher()
-    if (initialPassword.length < 4) throw new DataError('invalid', '초기 비밀번호는 4자 이상이에요.')
+    if (initialPassword.length < 6) throw new DataError('invalid', '초기 비밀번호는 6자 이상이에요. (예: 숫자 6자리)')
     if (rows.length === 0) throw new DataError('invalid', '추가할 학생이 없어요.')
     return this.mutate((db) => {
       const created: Student[] = []
@@ -369,7 +369,7 @@ export class MockRepository implements DataRepository {
   async resetStudentPassword(id: string, initialPassword: string) {
     await delay()
     this.requireTeacher()
-    if (initialPassword.length < 4) throw new DataError('invalid', '초기 비밀번호는 4자 이상이에요.')
+    if (initialPassword.length < 6) throw new DataError('invalid', '초기 비밀번호는 6자 이상이에요. (예: 숫자 6자리)')
     this.mutate((db) => {
       this.findStudent(db, id)
       db.secrets[id].password = initialPassword

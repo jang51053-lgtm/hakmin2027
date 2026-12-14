@@ -118,7 +118,7 @@ function PasswordForm({ onDone }: { onDone: () => void }) {
         <input className="field" type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} />
       </Label>
       <div className="grid gap-3 sm:grid-cols-2">
-        <Label text="새 비밀번호 (4자 이상)">
+        <Label text="새 비밀번호 (6자 이상)">
           <input className="field" type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} />
         </Label>
         <Label text="새 비밀번호 한 번 더">

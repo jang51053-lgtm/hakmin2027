@@ -226,7 +226,7 @@ function AddStudentsModal({ prefix, onClose, onDone }: { prefix: string; onClose
         <Label text="한 줄에 한 명씩: 번호 이름" hint={`아이디는 학년도+번호로 만들어져요 (예: 4번 → ${prefix}04).`}>
           <textarea className="field h-40 font-mono" placeholder={'4 가상학생4\n5 가상학생5'} value={text} onChange={(e) => setText(e.target.value)} />
         </Label>
-        <Label text="초기 비밀번호 (선생님이 나눠 줄 것)" hint="학생은 처음 로그인한 뒤 직접 바꾸라는 안내를 받아요.">
+        <Label text="초기 비밀번호 (6자 이상, 선생님이 나눠 줄 것)" hint="학생은 처음 로그인한 뒤 직접 바꾸라는 안내를 받아요.">
           <input className="field" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off" />
         </Label>
         {rows.length > 0 && (
@@ -426,7 +426,7 @@ function StudentModal({ student, onClose, onDone }: { student: Student; onClose:
           </button>
         </div>
         <div className="space-y-2 border-t border-stock-line pt-4">
-          <Label text="비밀번호 재발급" hint="새 초기 비밀번호를 정해 학생에게 알려 주세요. 학생은 다시 바꾸라는 안내를 받아요.">
+          <Label text="비밀번호 재발급" hint="새 초기 비밀번호(6자 이상)를 정해 학생에게 알려 주세요. 학생은 다시 바꾸라는 안내를 받아요.">
             <div className="flex gap-2">
               <input className="field" value={newPw} onChange={(e) => setNewPw(e.target.value)} autoComplete="off" />
               <button
