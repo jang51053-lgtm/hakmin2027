@@ -37,11 +37,12 @@ export function LegislativeTab({ sub, onChange }: { sub?: string; onChange?: () 
     const [assembly, students, laws, policies] = await Promise.all([repo.getAssembly(), repo.listStudents(), repo.listLaws(), repo.getPolicies()])
     return { assembly, students, laws, policies }
   })
-  // 회의 중에는 법안·표결 상황만 4초마다 새로 읽어 모두의 화면을 맞춘다 (회기가 열렸거나 표결 중일 때만)
+  // 회의 중(회기가 열렸거나 표결 중)에는 법안·표결 상황만 4초마다 새로 읽어 모두의 화면을 맞춘다.
+  // 회기가 없을 때는 15초마다 확인해서, 선생님이 회기를 열면 새로고침 없이 발의 버튼이 나타난다
   const live = useData(() => repo.getAssembly())
   const liveNow =
     live.state.status === 'ok' && (!!live.state.data.current || live.state.data.bills.some((b) => b.status === 'voting'))
-  useAutoRefresh(live.refresh, 4_000, liveNow)
+  useAutoRefresh(live.refresh, liveNow ? 4_000 : 15_000)
   const view: typeof state =
     state.status === 'ok' && live.state.status === 'ok' ? { status: 'ok', data: { ...state.data, assembly: live.state.data } } : state
   const [proposing, setProposing] = useState(false)
@@ -73,7 +74,7 @@ export function LegislativeTab({ sub, onChange }: { sub?: string; onChange?: () 
             <div className="space-y-6">
               <SessionBar a={d.assembly} lawCount={d.laws.length} onDone={refresh} onPropose={() => setProposing(true)} />
               <BillBoard d={d} onDone={refresh} onEdit={setEditingId} onOpen={setOpenId} />
-              <MinutesBox a={d.assembly} onDone={refresh} />
+              <MinutesBox key={d.assembly.current?.id ?? 'none'} a={d.assembly} onDone={refresh} />
               {opened && (
                 <Modal title={`제${opened.no}호 법안`} onClose={() => setOpenId(null)} wide>
                   <BillCard b={opened} d={d} onDone={refresh} />
@@ -108,7 +109,16 @@ type Data = { assembly: AssemblyView; students: Student[]; laws: Law[]; policies
 function SessionBar({ a, lawCount, onDone, onPropose }: { a: AssemblyView; lawCount: number; onDone: (m?: string) => void; onPropose: () => void }) {
   const { can, studentId } = usePermissions()
   const { run, busy, error } = useAction()
-  const canPropose = !!studentId && a.voters.includes(studentId) && !!a.current
+  // 대통령과 투표권 없는 학생을 뺀 모두가 의원이다 (D-017). 따로 주는 권한이 아니다
+  const isMember = !!studentId && a.voters.includes(studentId)
+  const canPropose = isMember && !!a.current
+  const notice = a.current
+    ? studentId && !isMember
+      ? '대통령이나 투표권이 없는 학생은 법안을 발의하거나 투표하지 않아요.'
+      : null
+    : can('session.run')
+      ? '회기를 열어야 학생들이 법안을 발의할 수 있어요. 「새 정기회」를 눌러 시작하세요.'
+      : '아직 회기가 열리지 않아 법안을 발의할 수 없어요. 선생님이 회기를 열면 발의 버튼이 켜져요.'
   const open = (kind: 'regular' | 'special') => {
     const month = new Date().getMonth() + 1
     const specials = a.sessions.filter((s) => s.kind === 'special').length
@@ -122,6 +132,7 @@ function SessionBar({ a, lawCount, onDone, onPropose }: { a: AssemblyView; lawCo
           <p className="text-xs font-bold text-gov-gold">현재 회기</p>
           <p className="text-2xl font-black">{a.current?.title ?? '열린 회기 없음'}</p>
           <p className="mt-1 text-xs text-white/70">
+            {isMember && <span className="mr-1.5 rounded bg-gov-gold px-1.5 py-0.5 font-black text-gov-blue">나는 의원</span>}
             재적 {a.voters.length}명 (대통령은 회의 진행자라 투표하지 않아요) · 계류 법안은 다음 회기로 넘어가요
           </p>
         </div>
@@ -130,14 +141,14 @@ function SessionBar({ a, lawCount, onDone, onPropose }: { a: AssemblyView; lawCo
             📖 법전 <span className="text-xs font-bold text-gov-gold">{lawCount}개 법</span>
           </Link>
           {!studentId && <span className="self-center text-xs text-white/70">✍️ 법안 발의 버튼은 의원(학생) 로그인에서 보여요</span>}
-          {canPropose && (
-            <GovButton tone="gold" onClick={onPropose}>
+          {isMember && (
+            <GovButton tone="gold" disabled={!canPropose} onClick={onPropose}>
               ✍️ 법안 발의
             </GovButton>
           )}
           {can('session.run') && (
             <>
-              <GovButton tone="ghost" disabled={busy} onClick={() => open('regular')}>
+              <GovButton tone={a.current ? 'ghost' : 'gold'} disabled={busy} onClick={() => open('regular')}>
                 새 정기회
               </GovButton>
               <GovButton tone="ghost" disabled={busy} onClick={() => open('special')}>
@@ -147,6 +158,7 @@ function SessionBar({ a, lawCount, onDone, onPropose }: { a: AssemblyView; lawCo
           )}
         </div>
       </div>
+      {notice && <p className="mt-3 rounded-lg bg-white/15 px-3 py-2 text-sm font-bold">💡 {notice}</p>}
       {a.myParty && (
         <p className="mt-3 inline-block rounded-lg bg-white/10 px-3 py-1.5 text-xs font-bold">
           <span style={{ color: a.myParty.party.color }}>●</span> {a.myParty.party.name}
